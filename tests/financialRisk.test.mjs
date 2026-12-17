@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { calculateFinancialRisk } from "../src/data/financialRisk.ts";
+import { calculateFinancialRisk, calculatePeriodRisk } from "../src/data/financialRisk.ts";
 import { parseCsv } from "../src/data/csv.ts";
 
 const trHeader = ["ลำดับ", "เดือน", "รหัสบัญชี", "หมวด", "รายการบัญชี", "ยอดจริง", "ประเภท"];
@@ -76,4 +76,41 @@ test("monetary floating-point noise does not affect equal threshold comparisons"
   const r = evaluate("0.3", "0.30", "0.30");
   assert.equal(r.rules[0].value, 0);
   assert.deepEqual(r.rules.slice(2).map((v) => v.state), ["warning", "normal"]);
+});
+
+const period = (income, expense) => calculatePeriodRisk([
+  { ประเภท: "รายรับ", rawActualAmount: income },
+  { ประเภท: "รายจ่าย", rawActualAmount: expense },
+]);
+
+test("period risk evaluates actual selected rows, not the annual plan", () => {
+  const october = period("100", "60");
+  const november = period("200", "180");
+  assert.deepEqual(october.rules.map(r => r.value), [40, 60]);
+  assert.deepEqual(states(october), ["normal", "normal"]);
+  assert.deepEqual(november.rules.map(r => r.value), [20, 90]);
+  assert.deepEqual(states(november), ["normal", "warning"]);
+  assert.deepEqual(states(period("100", "110")), ["critical", "warning"]);
+});
+
+test("period risk preserves zero, rejects absent or malformed inputs", () => {
+  assert.deepEqual(states(period("100", "0")), ["normal", "normal"]);
+  assert.deepEqual(states(period("0", "10")), ["critical", "unavailable"]);
+  assert.deepEqual(states(period("100", "")), ["unavailable", "unavailable"]);
+  assert.deepEqual(states(period("bad", "60")), ["unavailable", "unavailable"]);
+  assert.deepEqual(states(period("100", undefined)), ["unavailable", "unavailable"]);
+  assert.deepEqual(states(calculatePeriodRisk([])), ["unavailable", "unavailable"]);
+  assert.deepEqual(states(period("100", "85")), ["normal", "normal"]);
+  assert.deepEqual(states(period("100", "85.01")), ["normal", "warning"]);
+});
+
+test("period risk sums multiple accounts and ignores unrelated categories", () => {
+  const result = calculatePeriodRisk([
+    { ประเภท: "รายรับ", rawActualAmount: "1,000.00" },
+    { ประเภท: "รายรับ", rawActualAmount: "200" },
+    { ประเภท: "รายจ่าย", rawActualAmount: "900" },
+    { ประเภท: "รายจ่าย", rawActualAmount: "" },
+    { ประเภท: "อื่น", rawActualAmount: "999999" },
+  ]);
+  assert.deepEqual(result.rules.map(r => r.value), [300, 75]);
 });

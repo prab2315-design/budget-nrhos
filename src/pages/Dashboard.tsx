@@ -12,6 +12,7 @@ import jsPDF from "jspdf";
 import autoTable, { type CellHookData } from "jspdf-autotable";
 
 import { fetchAllData, AVAILABLE_FISCAL_YEARS, type SheetData, type TRPlanRow } from "@/data/sheets";
+import { calculatePeriodRisk } from "@/data/financialRisk";
 import { ensureThaiFont } from "@/lib/pdfFont";
 import {
   getThaiMonth,
@@ -26,7 +27,7 @@ import { cn } from "@/lib/utils";
 import { MultiSelectFilter } from "@/components/MultiSelectFilter";
 import { QuarterFilter, quarterRanges } from "@/components/QuarterFilter";
 import { SummaryCards } from "@/components/SummaryCards";
-import { FinancialRiskPanel } from "@/components/FinancialRiskPanel";
+import { FinancialRiskPanel, PeriodFinancialRiskPanel } from "@/components/FinancialRiskPanel";
 import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
@@ -197,7 +198,7 @@ export default function Dashboard() {
 
   /* ─── filtered data ─────────────────────────────── */
 
-  const filteredData = useMemo(() => {
+  const timeFilteredData = useMemo(() => {
     if (!data) return [];
     const fiscalStartYear = fiscalYear - 544;
     let rows = data.trplan.filter((r) => {
@@ -228,6 +229,30 @@ export default function Dashboard() {
         return monthKeys.has(monthYearKey(year, month));
       });
     }
+    return rows;
+  }, [data, filters.เดือน, selectedQuarter, fiscalYear, ranges]);
+
+  // Period risk uses all accounts, even when the user filters a single category.
+  const periodRisk = useMemo(() => {
+    const q = selectedQuarter ? ranges[selectedQuarter] : null;
+    const expected = fiscalMonths(fiscalYear).filter(({ label, month, year }) => {
+      if (filters.เดือน.length) return filters.เดือน.includes(label);
+      if (!q) return false;
+      const key = monthYearKey(year - 543, month);
+      return key >= monthYearKey(q.startYear, q.startMonth) && key <= monthYearKey(q.endYear, q.endMonth);
+    });
+    const monthsComplete = expected.filter(({ month, year }) => {
+      const monthly = calculatePeriodRisk(timeFilteredData.filter(r => {
+        const p = parseMonthYear(r.เดือน);
+        return p.month === month && p.year === year - 543;
+      }));
+      return monthly.income !== null && monthly.expense !== null;
+    }).length;
+    return { risk: calculatePeriodRisk(timeFilteredData), monthsExpected: expected.length, monthsComplete };
+  }, [timeFilteredData, filters.เดือน, selectedQuarter, fiscalYear, ranges]);
+
+  const filteredData = useMemo(() => {
+    let rows = timeFilteredData;
     for (const col of FILTER_COLS) {
       if (col.key === "เดือน") continue;
       const sel = filters[col.key];
@@ -238,7 +263,7 @@ export default function Dashboard() {
       }
     }
     return rows;
-  }, [data, filters, selectedQuarter, fiscalYear, ranges]);
+  }, [timeFilteredData, filters]);
 
   // Unique options per filter column.
   // หมวด and รายการบัญชี options are scoped to the selected ประเภท (รายรับ/รายจ่าย),
@@ -1148,7 +1173,7 @@ export default function Dashboard() {
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
                 <h2 id="dashboard-filter-heading" className="text-lg font-bold tracking-tight text-foreground">กรองข้อมูล Dashboard</h2>
-                <p className="text-xs leading-relaxed text-muted-foreground">เลือกช่วงเวลาเพื่อดูยอดจริง กราฟ และตารางตามช่วงที่เลือก แผนประจำปีและการเฝ้าระวังความเสี่ยงยังคงใช้ข้อมูลทั้งปี</p>
+                <p className="text-xs leading-relaxed text-muted-foreground">เลือกช่วงเวลาเพื่อดูยอดจริง กราฟ และตารางตามช่วงที่เลือก ความเสี่ยงตามช่วงเวลาจะเปลี่ยนด้วย ส่วนแผนและเกณฑ์สะสมประจำปีคงเดิม</p>
               </div>
               <button type="button" onClick={resetDashboardFilters} className="rounded-lg border border-black/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-black/5">ล้างตัวกรองทั้งหมด</button>
             </div>
@@ -1219,6 +1244,9 @@ export default function Dashboard() {
           hasActualRows={filteredData.length > 0}
         />
 
+        {(filters.เดือน.length > 0 || !!selectedQuarter) && (
+          <PeriodFinancialRiskPanel {...periodRisk} periodLabel={periodLabel} />
+        )}
         <FinancialRiskPanel fiscalYear={fiscalYear} risk={data.financialRisk} />
 
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}

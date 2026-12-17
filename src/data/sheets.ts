@@ -28,6 +28,7 @@ export interface TRPlanRow {
   หมวด: string;
   รายการบัญชี: string;
   ยอดจริง: number;
+  rawActualAmount?: string;
   ประเภท: string;
 }
 
@@ -91,6 +92,7 @@ function mapTRPlan(rows: string[][]): TRPlanRow[] {
     หมวด: row[3] ?? "",
     รายการบัญชี: row[4] ?? "",
     ยอดจริง: parseNum(row[5] ?? "0"),
+    rawActualAmount: row[5],
     ประเภท: row[6] ?? "",
   }));
 }

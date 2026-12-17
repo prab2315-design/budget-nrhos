@@ -31,7 +31,7 @@ function parseAmount(raw: string | undefined): number | null {
   return Number.isFinite(result) ? result : null;
 }
 
-function sumMoney(rows: string[][], col: number): number | null {
+function sumMoney(rows: (string | undefined)[][], col: number): number | null {
   let sum = 0;
   let foundNumeric = false;
   for (const row of rows) {
@@ -55,6 +55,31 @@ function percent(part: number | null, whole: number | null): number | null {
   return Number.isFinite(ratio) ? ratio : null;
 }
 
+export interface PeriodRisk {
+  income: number | null;
+  expense: number | null;
+  rules: RiskRule[];
+}
+
+function evaluateBalanceAndRatio(income: number | null, expense: number | null): PeriodRisk {
+  const balance = income === null || expense === null ? null
+    : Math.round((income - expense) * 100) / 100;
+  const expenseRatio = percent(expense, income);
+  const expCents = expense === null ? 0 : Math.round(expense * 100);
+  const incCents = income === null ? 0 : Math.round(income * 100);
+  const exceeds85 = BigInt(expCents) * 100n > BigInt(incCents) * BigInt(RISK_THRESHOLDS.expenseIncome);
+  return { income, expense, rules: [
+      { id: "balance", value: balance, state: balance === null ? "unavailable" : balance < 0 ? "critical" : "normal" },
+      { id: "expense_ratio", value: expenseRatio, state: expenseRatio === null ? "unavailable" : exceeds85 ? "warning" : "normal" },
+  ] };
+}
+
+/** Actuals for the selected period across all hospital accounts. */
+export function calculatePeriodRisk(rows: readonly { ประเภท: string; rawActualAmount?: string }[]): PeriodRisk {
+  const sum = (type: string) => sumMoney(rows.filter(r => r.ประเภท === type).map(r => [r.rawActualAmount]), 0);
+  return evaluateBalanceAndRatio(sum("รายรับ"), sum("รายจ่าย"));
+}
+
 export function calculateFinancialRisk(trplanCsv: string[][], groupCsv: string[][]): FinancialRisk {
   // AlertSummary uses FILTER(TRplan!F2:F, TRplan!G2:G="รายรับ"/"รายจ่าย").
   const trplan = trplanCsv.slice(1);
@@ -66,26 +91,20 @@ export function calculateFinancialRisk(trplanCsv: string[][], groupCsv: string[]
   const numberedPlanRows = groupCsv.slice(1).filter((r) => (parseAmount(r[0]) ?? 0) > 0);
   const expensePlanTotal = sumMoney(numberedPlanRows, 5);
 
-  const balance = income === null || expense === null ? null
-    : Math.round((income - expense) * 100) / 100;
-  const expenseRatio = percent(expense, income);
   const planRatio = percent(expense, expensePlanTotal);
 
   // Compare the unrounded percentages (display rounding is separate).
   // Cross-multiply integer satang values so an exact 85%, 90%, or 100%
   // boundary is not shifted by floating-point division.
   const expCents = expense === null ? 0 : Math.round(expense * 100);
-  const incCents = income === null ? 0 : Math.round(income * 100);
   const planCents = expensePlanTotal === null ? 0 : Math.round(expensePlanTotal * 100);
-  const exceeds85 = BigInt(expCents) * 100n > BigInt(incCents) * BigInt(RISK_THRESHOLDS.expenseIncome);
   const reaches90 = BigInt(expCents) * 100n >= BigInt(planCents) * BigInt(RISK_THRESHOLDS.planWarning);
   const exceeds100 = expCents > planCents;
 
   return {
     income, expense, expensePlanTotal,
     rules: [
-      { id: "balance", value: balance, state: balance === null ? "unavailable" : balance < 0 ? "critical" : "normal" },
-      { id: "expense_ratio", value: expenseRatio, state: expenseRatio === null ? "unavailable" : exceeds85 ? "warning" : "normal" },
+      ...evaluateBalanceAndRatio(income, expense).rules,
       { id: "expense_plan_warning", value: planRatio, state: planRatio === null ? "unavailable" : exceeds100 ? "outOfBand" : reaches90 ? "warning" : "normal" },
       { id: "expense_plan_critical", value: planRatio, state: planRatio === null ? "unavailable" : exceeds100 ? "critical" : "normal" },
     ],
