@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   RefreshCw,
   FileDown,
@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import { MultiSelectFilter } from "@/components/MultiSelectFilter";
 import { QuarterFilter, quarterRanges } from "@/components/QuarterFilter";
 import { SummaryCards } from "@/components/SummaryCards";
+import { FinancialRiskPanel } from "@/components/FinancialRiskPanel";
 import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
@@ -98,6 +99,7 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const requestSequence = useRef(0);
   const [exporting, setExporting] = useState(false);
   const [reportMonth, setReportMonth] = useState(9);
   const [printingReport, setPrintingReport] = useState(false);
@@ -122,22 +124,30 @@ export default function Dashboard() {
   /* ─── data fetching ─────────────────────────────── */
 
   const fetchData = useCallback(async () => {
+    const sequence = ++requestSequence.current;
     setSyncing(true);
     setLoadError(null);
     setData(null);
     try {
       const d = await fetchAllData(fiscalYear);
-      setData(d);
+      if (sequence === requestSequence.current) setData(d);
     } catch (err) {
+      if (sequence !== requestSequence.current) return;
       console.error("Fetch error:", err);
       setLoadError(`ไม่สามารถโหลดข้อมูลปีงบประมาณ ${fiscalYear} ได้ กรุณาตรวจสอบสิทธิ์การเผยแพร่ Google Sheets และชื่อแท็บ TRplan / group`);
     } finally {
-      setLoading(false);
-      setTimeout(() => setSyncing(false), 600);
+      if (sequence === requestSequence.current) {
+        setLoading(false);
+        setTimeout(() => {
+          if (sequence === requestSequence.current) setSyncing(false);
+        }, 600);
+      }
     }
   }, [fiscalYear]);
 
   const changeFiscalYear = (year: number) => {
+    if (year === fiscalYear) return;
+    requestSequence.current++;
     setFiscalYear(year);
     setSelectedQuarter(null);
     setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
@@ -1132,6 +1142,8 @@ export default function Dashboard() {
           actualIncome={actualIncome}
           actualExpense={actualExpense}
         />
+
+        <FinancialRiskPanel fiscalYear={fiscalYear} risk={data.financialRisk} />
 
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
