@@ -1,3 +1,6 @@
+import { parseCsv } from "./csv";
+import { calculateFinancialRisk, type FinancialRisk } from "./financialRisk";
+
 /**
  * Google Sheets data fetching and parsing.
  * Sheet ID: 1v8ukcrICXPJMLoU2QFpPYwIEswq1k-7afWiiVTezypo
@@ -25,6 +28,7 @@ export interface TRPlanRow {
   หมวด: string;
   รายการบัญชี: string;
   ยอดจริง: number;
+  rawActualAmount?: string;
   ประเภท: string;
 }
 
@@ -41,6 +45,7 @@ export interface SheetData {
   trplan: TRPlanRow[];
   group: GroupRow[];
   lastUpdated: Date;
+  financialRisk: FinancialRisk;
 }
 
 function buildCsvUrl(sheetId: string, sheetName: string): string {
@@ -48,41 +53,6 @@ function buildCsvUrl(sheetId: string, sheetName: string): string {
   // Cache-buster forces the request network-fresh, so every sync returns the
   // sheet's latest data instead of a stale browser-cached CSV.
   return `https://docs.google.com/spreadsheets/d/${sheetId}/gviz/tq?tqx=out:csv&sheet=${encoded}&_=${Date.now()}`;
-}
-
-function parseCsvLine(line: string): string[] {
-  const result: string[] = [];
-  let current = "";
-  let inQuotes = false;
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
-    if (inQuotes) {
-      if (ch === '"' && line[i + 1] === '"') {
-        current += '"';
-        i++;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        current += ch;
-      }
-    } else {
-      if (ch === '"') {
-        inQuotes = true;
-      } else if (ch === ",") {
-        result.push(current);
-        current = "";
-      } else {
-        current += ch;
-      }
-    }
-  }
-  result.push(current);
-  return result;
-}
-
-function parseCsv(text: string): string[][] {
-  const lines = text.split("\n").filter((l) => l.trim().length > 0);
-  return lines.map(parseCsvLine);
 }
 
 function parseNum(val: string): number {
@@ -122,6 +92,7 @@ function mapTRPlan(rows: string[][]): TRPlanRow[] {
     หมวด: row[3] ?? "",
     รายการบัญชี: row[4] ?? "",
     ยอดจริง: parseNum(row[5] ?? "0"),
+    rawActualAmount: row[5],
     ประเภท: row[6] ?? "",
   }));
 }
@@ -152,6 +123,7 @@ export async function fetchAllData(fiscalYear: number): Promise<SheetData> {
   return {
     trplan: mapTRPlan(trplanRaw),
     group: mapGroup(groupRaw),
+    financialRisk: calculateFinancialRisk(trplanRaw, groupRaw),
     lastUpdated: new Date(),
   };
 }

@@ -7,6 +7,9 @@ interface SummaryCardsProps {
   planExpense: number;
   actualIncome: number;
   actualExpense: number;
+  periodLabel?: string;
+  isPeriodFiltered?: boolean;
+  hasActualRows?: boolean;
 }
 
 export function SummaryCards({
@@ -14,11 +17,14 @@ export function SummaryCards({
   planExpense,
   actualIncome,
   actualExpense,
+  periodLabel = "ทุกเดือน",
+  isPeriodFiltered = false,
+  hasActualRows = true,
 }: SummaryCardsProps) {
   const cards = [
     {
       title: "แผนรายรับ",
-      subtitle: "งบประมาณ",
+      subtitle: "งบประมาณทั้งปี",
       value: planIncome,
       icon: Target,
       color: "text-emerald-700",
@@ -27,7 +33,7 @@ export function SummaryCards({
     },
     {
       title: "แผนรายจ่าย",
-      subtitle: "งบประมาณ",
+      subtitle: "งบประมาณทั้งปี",
       value: planExpense,
       icon: Wallet,
       color: "text-orange-600",
@@ -35,18 +41,18 @@ export function SummaryCards({
       accentColor: "bg-orange-500",
     },
     {
-      title: "รายรับสะสม",
-      subtitle: "จริง",
-      value: actualIncome,
+      title: isPeriodFiltered ? "รายรับจริง" : "รายรับสะสม",
+      subtitle: periodLabel,
+      value: hasActualRows ? actualIncome : null,
       icon: TrendingUp,
       color: "text-emerald-500",
       bgColor: "bg-emerald-500/10",
       accentColor: "bg-emerald-400",
     },
     {
-      title: "รายจ่ายสะสม",
-      subtitle: "จริง",
-      value: actualExpense,
+      title: isPeriodFiltered ? "รายจ่ายจริง" : "รายจ่ายสะสม",
+      subtitle: periodLabel,
+      value: hasActualRows ? actualExpense : null,
       icon: TrendingDown,
       color: "text-orange-400",
       bgColor: "bg-orange-500/10",
@@ -77,7 +83,7 @@ export function SummaryCards({
                   {card.subtitle}
                 </p>
                 <p className="mt-2 text-3xl font-bold tracking-tight text-foreground">
-                  {formatCurrencyFull(card.value)}
+                  {card.value === null ? "—" : formatCurrencyFull(card.value)}
                 </p>
               </div>
               <div

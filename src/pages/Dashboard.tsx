@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import {
   RefreshCw,
   FileDown,
@@ -12,6 +12,7 @@ import jsPDF from "jspdf";
 import autoTable, { type CellHookData } from "jspdf-autotable";
 
 import { fetchAllData, AVAILABLE_FISCAL_YEARS, type SheetData, type TRPlanRow } from "@/data/sheets";
+import { calculatePeriodRisk } from "@/data/financialRisk";
 import { ensureThaiFont } from "@/lib/pdfFont";
 import {
   getThaiMonth,
@@ -26,6 +27,7 @@ import { cn } from "@/lib/utils";
 import { MultiSelectFilter } from "@/components/MultiSelectFilter";
 import { QuarterFilter, quarterRanges } from "@/components/QuarterFilter";
 import { SummaryCards } from "@/components/SummaryCards";
+import { FinancialRiskPanel, PeriodFinancialRiskPanel } from "@/components/FinancialRiskPanel";
 import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
@@ -98,6 +100,7 @@ export default function Dashboard() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
+  const requestSequence = useRef(0);
   const [exporting, setExporting] = useState(false);
   const [reportMonth, setReportMonth] = useState(9);
   const [printingReport, setPrintingReport] = useState(false);
@@ -122,22 +125,30 @@ export default function Dashboard() {
   /* ─── data fetching ─────────────────────────────── */
 
   const fetchData = useCallback(async () => {
+    const sequence = ++requestSequence.current;
     setSyncing(true);
     setLoadError(null);
     setData(null);
     try {
       const d = await fetchAllData(fiscalYear);
-      setData(d);
+      if (sequence === requestSequence.current) setData(d);
     } catch (err) {
+      if (sequence !== requestSequence.current) return;
       console.error("Fetch error:", err);
       setLoadError(`ไม่สามารถโหลดข้อมูลปีงบประมาณ ${fiscalYear} ได้ กรุณาตรวจสอบสิทธิ์การเผยแพร่ Google Sheets และชื่อแท็บ TRplan / group`);
     } finally {
-      setLoading(false);
-      setTimeout(() => setSyncing(false), 600);
+      if (sequence === requestSequence.current) {
+        setLoading(false);
+        setTimeout(() => {
+          if (sequence === requestSequence.current) setSyncing(false);
+        }, 600);
+      }
     }
   }, [fiscalYear]);
 
   const changeFiscalYear = (year: number) => {
+    if (year === fiscalYear) return;
+    requestSequence.current++;
     setFiscalYear(year);
     setSelectedQuarter(null);
     setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
@@ -145,6 +156,27 @@ export default function Dashboard() {
     setTableSearch("");
     setLoading(true);
     setReportMonth(9);
+  };
+
+  // Dashboard time selectors share one filter state. Month and quarter are alternatives.
+  const changeDashboardMonths = (months: string[]) => {
+    setFilters((prev) => ({ ...prev, เดือน: months }));
+    setSelectedQuarter(null);
+    if (months.length === 1) {
+      const { month } = parseMonthYear(months[0]);
+      if (month) setReportMonth(month);
+    }
+  };
+
+  const changeDashboardQuarter = (quarter: string | null) => {
+    setSelectedQuarter(quarter);
+    setFilters((prev) => ({ ...prev, เดือน: [] }));
+  };
+
+  const resetDashboardFilters = () => {
+    setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
+    setSelectedQuarter(null);
+    setTableSearch("");
   };
 
   const printMonthlyReport = async () => {
@@ -166,7 +198,7 @@ export default function Dashboard() {
 
   /* ─── filtered data ─────────────────────────────── */
 
-  const filteredData = useMemo(() => {
+  const timeFilteredData = useMemo(() => {
     if (!data) return [];
     const fiscalStartYear = fiscalYear - 544;
     let rows = data.trplan.filter((r) => {
@@ -187,7 +219,42 @@ export default function Dashboard() {
         );
       }
     }
+    const monthKeys = new Set(filters.เดือน.map((value) => {
+      const { month, year } = parseMonthYear(value);
+      return monthYearKey(year, month);
+    }));
+    if (monthKeys.size) {
+      rows = rows.filter((r) => {
+        const { month, year } = parseMonthYear(r.เดือน);
+        return monthKeys.has(monthYearKey(year, month));
+      });
+    }
+    return rows;
+  }, [data, filters.เดือน, selectedQuarter, fiscalYear, ranges]);
+
+  // Period risk uses all accounts, even when the user filters a single category.
+  const periodRisk = useMemo(() => {
+    const q = selectedQuarter ? ranges[selectedQuarter] : null;
+    const expected = fiscalMonths(fiscalYear).filter(({ label, month, year }) => {
+      if (filters.เดือน.length) return filters.เดือน.includes(label);
+      if (!q) return false;
+      const key = monthYearKey(year - 543, month);
+      return key >= monthYearKey(q.startYear, q.startMonth) && key <= monthYearKey(q.endYear, q.endMonth);
+    });
+    const monthsComplete = expected.filter(({ month, year }) => {
+      const monthly = calculatePeriodRisk(timeFilteredData.filter(r => {
+        const p = parseMonthYear(r.เดือน);
+        return p.month === month && p.year === year - 543;
+      }));
+      return monthly.income !== null && monthly.expense !== null;
+    }).length;
+    return { risk: calculatePeriodRisk(timeFilteredData), monthsExpected: expected.length, monthsComplete };
+  }, [timeFilteredData, filters.เดือน, selectedQuarter, fiscalYear, ranges]);
+
+  const filteredData = useMemo(() => {
+    let rows = timeFilteredData;
     for (const col of FILTER_COLS) {
+      if (col.key === "เดือน") continue;
       const sel = filters[col.key];
       if (sel.length > 0) {
         rows = rows.filter((r) =>
@@ -196,7 +263,7 @@ export default function Dashboard() {
       }
     }
     return rows;
-  }, [data, filters, selectedQuarter, fiscalYear, ranges]);
+  }, [timeFilteredData, filters]);
 
   // Unique options per filter column.
   // หมวด and รายการบัญชี options are scoped to the selected ประเภท (รายรับ/รายจ่าย),
@@ -224,6 +291,7 @@ export default function Dashboard() {
         }
       }
     }
+    opts.เดือน = fiscalMonths(fiscalYear).map(({ label }) => label);
     return opts;
   }, [data, filters, fiscalYear]);
 
@@ -277,7 +345,7 @@ export default function Dashboard() {
     let aExp = 0;
     for (const r of filteredData) {
       if (r.ประเภท === "รายรับ") aInc += r.ยอดจริง;
-      else aExp += r.ยอดจริง;
+      else if (r.ประเภท === "รายจ่าย") aExp += r.ยอดจริง;
     }
 
     // Plan totals – sum every row in the group sheet (the sheet reuses the
@@ -296,6 +364,7 @@ export default function Dashboard() {
 
   const periodLabel = useMemo(() => {
     const months = filters.เดือน;
+    if (months.length === 1) return `ประจำเดือน ${months[0]}`;
     if (months.length > 0) {
       const formatted = months
         .map((m) => {
@@ -420,7 +489,7 @@ export default function Dashboard() {
       const key = monthYearKey(year, month);
       const entry = monthMap.get(key) ?? { inc: 0, exp: 0 };
       if (r.ประเภท === "รายรับ") entry.inc += r.ยอดจริง;
-      else entry.exp += r.ยอดจริง;
+      else if (r.ประเภท === "รายจ่าย") entry.exp += r.ยอดจริง;
       monthMap.set(key, entry);
     }
 
@@ -1098,17 +1167,56 @@ export default function Dashboard() {
           </select>
         </section>
 
+        {/* Dashboard filters above the report and results, independent from annual-risk evaluation. */}
+        {data && (
+          <section className="glass-card relative z-20 space-y-4 p-5" aria-labelledby="dashboard-filter-heading">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 id="dashboard-filter-heading" className="text-lg font-bold tracking-tight text-foreground">กรองข้อมูล Dashboard</h2>
+                <p className="text-xs leading-relaxed text-muted-foreground">เลือกช่วงเวลาเพื่อดูยอดจริง กราฟ และตารางตามช่วงที่เลือก ความเสี่ยงตามช่วงเวลาจะเปลี่ยนด้วย ส่วนแผนและเกณฑ์สะสมประจำปีคงเดิม</p>
+              </div>
+              <button type="button" onClick={resetDashboardFilters} className="rounded-lg border border-black/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-black/5">ล้างตัวกรองทั้งหมด</button>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+              <div>
+                <label htmlFor="dashboard-month" className="mb-1 block text-xs font-semibold text-muted-foreground">รายเดือน (Dashboard)</label>
+                <select id="dashboard-month" className="glass-input min-h-9 w-full rounded-lg px-2.5 py-1.5 text-sm font-semibold" value={filters.เดือน.length > 1 ? "__multiple" : filters.เดือน[0] ?? ""}
+                  onChange={(e) => changeDashboardMonths(e.target.value ? [e.target.value] : [])}>
+                  <option value="">ทุกเดือน</option>
+                  {filters.เดือน.length > 1 && <option value="__multiple" disabled>เลือกหลายเดือน ({filters.เดือน.length})</option>}
+                  {fiscalMonths(fiscalYear).map(({ label }) => <option key={label} value={label}>{label}</option>)}
+                </select>
+              </div>
+              <QuarterFilter fiscalYear={fiscalYear} selected={selectedQuarter} onChange={changeDashboardQuarter} />
+              {FILTER_COLS.filter((col) => col.key !== "เดือน").map((col) => (
+                <MultiSelectFilter key={col.key} label={col.label} options={filterOptions[col.key] ?? []} selected={filters[col.key] ?? []}
+                  onChange={(sel) => setFilters((prev) => ({ ...prev, [col.key]: sel }))} />
+              ))}
+            </div>
+            <details className="max-w-xs">
+              <summary className="cursor-pointer text-xs font-medium text-primary hover:underline">เลือกหลายเดือนพร้อมกัน</summary>
+              <div className="mt-2">
+                <MultiSelectFilter label="หลายเดือน" placeholder="ทุกเดือน" options={filterOptions.เดือน ?? []} selected={filters.เดือน} onChange={changeDashboardMonths} />
+              </div>
+            </details>
+            <div className="flex flex-wrap items-center gap-2 text-sm" aria-live="polite">
+              <span className="rounded-full bg-emerald-500/10 px-3 py-1 font-semibold text-emerald-800">ช่วงข้อมูล: {periodLabel}</span>
+              {filteredData.length === 0 && <span className="text-amber-800" role="status">ไม่พบรายการที่ตรงกับช่วงเวลาและตัวกรองที่เลือก</span>}
+            </div>
+          </section>
+        )}
+
         {/* Monthly report uses the unfiltered fiscal-year data, independently of Dashboard filters. */}
         <section className="glass-card flex flex-col gap-4 border-l-4 border-l-blue-500 p-5 lg:flex-row lg:items-center lg:justify-between" aria-label="พิมพ์รายงานประจำเดือน">
           <div className="flex items-center gap-3">
             <span className="flex size-11 items-center justify-center rounded-xl bg-blue-500/15 text-blue-700"><Printer className="size-5" /></span>
             <div>
               <h2 className="font-bold text-foreground">พิมพ์รายงานประจำเดือน</h2>
-              <p className="text-xs text-muted-foreground">รายงานเปรียบเทียบแผน/ผลรายรับ–รายจ่ายเงินบำรุง ตามแบบรายงานตัวอย่าง · ปีงบประมาณ {fiscalYear}</p>
+              <p className="text-xs text-muted-foreground">รายงานเปรียบเทียบแผน/ผลรายรับ–รายจ่ายเงินบำรุง ตามแบบรายงานตัวอย่าง · ปีงบประมาณ {fiscalYear} · ไม่ขึ้นกับตัวกรอง Dashboard</p>
             </div>
           </div>
           <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <label htmlFor="report-month" className="text-sm font-medium">เลือกเดือน</label>
+            <label htmlFor="report-month" className="text-sm font-medium">เดือนสำหรับ PDF</label>
             <select id="report-month" value={reportMonth} onChange={(e) => setReportMonth(Number(e.target.value))} className="glass-input min-h-11 min-w-48 rounded-xl px-4 text-sm font-semibold">
               {fiscalMonths(fiscalYear).map(({ month, label }) => <option key={`${fiscalYear}-${month}`} value={month}>{label}</option>)}
             </select>
@@ -1131,9 +1239,18 @@ export default function Dashboard() {
           planExpense={planExpense}
           actualIncome={actualIncome}
           actualExpense={actualExpense}
+          periodLabel={periodLabel}
+          isPeriodFiltered={filters.เดือน.length > 0 || !!selectedQuarter}
+          hasActualRows={filteredData.length > 0}
         />
 
+        {(filters.เดือน.length > 0 || !!selectedQuarter) && (
+          <PeriodFinancialRiskPanel {...periodRisk} periodLabel={periodLabel} />
+        )}
+        <FinancialRiskPanel fiscalYear={fiscalYear} risk={data.financialRisk} />
+
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}
+        {filteredData.length > 0 && <>
         <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
           <div className="xl:col-span-2">
             <PlanActualComparison
@@ -1141,6 +1258,7 @@ export default function Dashboard() {
               planExpense={planExpense}
               actualIncome={actualIncome}
               actualExpense={actualExpense}
+              periodLabel={periodLabel}
             />
           </div>
           <div className="xl:col-span-3">
@@ -1148,6 +1266,7 @@ export default function Dashboard() {
               data={barChartData}
               title="แผน/ผล รายรับจริง – แผน/ผล รายจ่ายจริง จำแนกตามเดือน"
             />
+            <p className="mt-2 px-2 text-xs text-muted-foreground">แผนรายเดือนในกราฟเป็นค่าเฉลี่ยจากแผนประจำปี ÷ 12</p>
           </div>
         </div>
 
@@ -1157,45 +1276,7 @@ export default function Dashboard() {
           <ExpenseBreakdown rows={expenseRows} label={periodLabel} fiscalYear={fiscalYear} />
         </div>
 
-        {/* ── Filters ────────────────────── */}
-        <div className="glass-card relative z-10 p-5">
-          <div className="mb-3">
-            <h2 className="text-lg font-bold tracking-tight text-foreground">
-              กรองข้อมูล
-            </h2>
-          </div>
-          {/* Order: ประเภท → รายไตรมาส → รายเดือน → หมวด → รหัสบัญชี → รายการบัญชี */}
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-            {FILTER_COLS.slice(0, 1).map((col) => (
-              <MultiSelectFilter
-                key={col.key}
-                label={col.label}
-                options={filterOptions[col.key] ?? []}
-                selected={filters[col.key] ?? []}
-                onChange={(sel) =>
-                  setFilters((prev) => ({ ...prev, [col.key]: sel }))
-                }
-              />
-            ))}
-            <QuarterFilter
-              fiscalYear={fiscalYear}
-              selected={selectedQuarter}
-              onChange={setSelectedQuarter}
-            />
-            {FILTER_COLS.slice(1).map((col) => (
-              <MultiSelectFilter
-                key={col.key}
-                label={col.label}
-                options={filterOptions[col.key] ?? []}
-                selected={filters[col.key] ?? []}
-                onChange={(sel) =>
-                  setFilters((prev) => ({ ...prev, [col.key]: sel }))
-                }
-              />
-            ))}
-          </div>
-        </div>
-
+        </>}
         {/* ── Data Table ─────────────────── */}
         <div className="glass-card p-5">
           <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

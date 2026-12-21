@@ -17,6 +17,7 @@ interface PlanActualComparisonProps {
   planExpense: number;
   actualIncome: number;
   actualExpense: number;
+  periodLabel?: string;
 }
 
 const CustomTooltip = ({
@@ -112,6 +113,7 @@ export function PlanActualComparison({
   planExpense,
   actualIncome,
   actualExpense,
+  periodLabel = "ทุกเดือน",
 }: PlanActualComparisonProps) {
   const incomeDiff =
     planIncome !== 0 ? ((actualIncome - planIncome) / planIncome) * 100 : null;
@@ -122,17 +124,18 @@ export function PlanActualComparison({
 
   const data = [
     { name: "แผนรายรับ", value: planIncome, fill: "#15803d" },
-    { name: "รายรับสะสม", value: actualIncome, fill: "#22c55e" },
+    { name: "รายรับจริง", value: actualIncome, fill: "#22c55e" },
     { name: "แผนรายจ่าย", value: planExpense, fill: "#ea580c" },
-    { name: "รายจ่ายสะสม", value: actualExpense, fill: "#fb923c" },
+    { name: "รายจ่ายจริง", value: actualExpense, fill: "#fb923c" },
   ];
 
   return (
     <div className="glass-card p-5">
       <div className="mb-4">
         <h3 className="text-base font-bold tracking-tight text-foreground">
-          เปรียบเทียบแผนกับยอดจริงสะสม
+          เปรียบเทียบแผนประจำปีกับยอดจริง
         </h3>
+        <p className="mt-1 text-xs text-muted-foreground">ยอดจริง: {periodLabel} · ส่วนต่างเทียบกับแผนทั้งปี</p>
       </div>
       <div className="h-[300px]">
         <ResponsiveContainer width="100%" height="100%">
