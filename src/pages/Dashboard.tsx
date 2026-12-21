@@ -15,6 +15,7 @@ import autoTable, { type CellHookData } from "jspdf-autotable";
 
 import { fetchAllData, AVAILABLE_FISCAL_YEARS, type SheetData, type TRPlanRow } from "@/data/sheets";
 import { calculatePeriodRisk } from "@/data/financialRisk";
+import { normalizeRiskKey } from "@/data/detailedRisk";
 import { ensureThaiFont } from "@/lib/pdfFont";
 import {
   getThaiMonth,
@@ -30,6 +31,7 @@ import { MultiSelectFilter } from "@/components/MultiSelectFilter";
 import { QuarterFilter, quarterRanges } from "@/components/QuarterFilter";
 import { SummaryCards } from "@/components/SummaryCards";
 import { FinancialRiskPanel, PeriodFinancialRiskPanel } from "@/components/FinancialRiskPanel";
+import { DetailedFinancialRisk, AnnualForecastPanel } from "@/components/DetailedFinancialRisk";
 import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
@@ -1429,6 +1431,12 @@ export default function Dashboard() {
           <PeriodFinancialRiskPanel {...periodRisk} periodLabel={periodLabel} />
         )}
         <FinancialRiskPanel fiscalYear={fiscalYear} risk={data.financialRisk} />
+        <DetailedFinancialRisk key={"details-" + fiscalYear} fiscalYear={fiscalYear} periodLabel={periodLabel}
+          actualRows={filteredData}
+          planRows={data.group.filter(g => (["หมวด", "รหัสบัญชี", "รายการบัญชี"] as const).every(k => !filters[k].length || filters[k].some(v => normalizeRiskKey(v) === normalizeRiskKey(g[k]))))}
+          expenseIncluded={!filters.ประเภท.length || filters.ประเภท.includes("รายจ่าย")}
+        />
+        <AnnualForecastPanel key={"forecast-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
 
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}
         {filteredData.length > 0 && <>
