@@ -39,6 +39,8 @@ export interface GroupRow {
   รายการบัญชี: string;
   แผนรายรับ: number;
   แผนรายจ่าย: number;
+  rawExpensePlan?: string;
+  rawIncomePlan?: string;
 }
 
 export interface SheetData {
@@ -106,6 +108,8 @@ function mapGroup(rows: string[][]): GroupRow[] {
     รายการบัญชี: row[3] ?? "",
     แผนรายรับ: parseNum(row[4] ?? "0"),
     แผนรายจ่าย: parseNum(row[5] ?? "0"),
+    rawExpensePlan: row[5],
+    rawIncomePlan: row[4],
   }));
 }
 
