@@ -33,24 +33,27 @@ function merge(a: Amount, b: Amount) {
   a.count += b.count;
   a.invalid ||= b.invalid || !Number.isSafeInteger(a.cents);
 }
-function evaluate(planSum: Amount, actualSum: Amount, matchedPlan: boolean): RiskAmount {
+function evaluate(planSum: Amount, actualSum: Amount, matchedPlan: boolean, comparisonMonths: number): RiskAmount {
   // Blank or absent actuals are unknown, not zero. A matched blank plan has no allocated amount.
-  const plan = planSum.invalid || !matchedPlan ? null : planSum.cents / 100;
+  const plan = planSum.invalid || !matchedPlan ? null : planSum.cents / 100 * comparisonMonths / 12;
+  const planScaled = planSum.invalid ? 0n : BigInt(planSum.cents) * BigInt(comparisonMonths);
+  const actualScaled = actualSum.invalid ? 0n : BigInt(actualSum.cents) * 12n;
   const actual = actualSum.invalid || !actualSum.count ? null : actualSum.cents / 100;
   const ratio = plan !== null && plan > 0 && actual !== null && actual >= 0 ? actual / plan * 100 : null;
   let status: DetailStatus = "unavailable";
   if (actual !== null && actual >= 0 && !planSum.invalid) {
     if (actual > 0 && (plan === null || plan === 0)) status = "unplanned";
     else if (ratio !== null) {
-      status = actualSum.cents > planSum.cents ? "critical"
-        : BigInt(actualSum.cents) * 100n >= BigInt(planSum.cents) * BigInt(RISK_THRESHOLDS.planWarning) ? "warning" : "normal";
+      status = actualScaled > planScaled ? "critical"
+        : actualScaled * 100n >= planScaled * BigInt(RISK_THRESHOLDS.planWarning) ? "warning" : "normal";
     }
   }
-  return { plan, actual, ratio, difference: plan !== null && actual !== null ? (planSum.cents - actualSum.cents) / 100 : null, status };
+  return { plan, actual, ratio, difference: plan !== null && actual !== null ? Math.round((plan - actual) * 100) / 100 : null, status };
 }
 
 type Entry = { key: string; category: string; code: string; name: string; plan: Amount; actual: Amount; matched: boolean };
-export function calculateExpenseDetails(actualRows: readonly TRPlanRow[], planRows: readonly GroupRow[]): CategoryRisk[] {
+export function calculateExpenseDetails(actualRows: readonly TRPlanRow[], planRows: readonly GroupRow[], comparisonMonths = 12): CategoryRisk[] {
+  if (!Number.isInteger(comparisonMonths) || comparisonMonths < 1 || comparisonMonths > 12) throw new RangeError("Invalid comparison months");
   const entries = new Map<string, Entry>();
   const get = (r: GroupRow | TRPlanRow) => {
     const key = keyOf(r);
@@ -83,10 +86,10 @@ export function calculateExpenseDetails(actualRows: readonly TRPlanRow[], planRo
     merge(g.plan, e.plan);
     merge(g.actual, e.actual);
     g.matched ||= e.matched;
-    g.accounts.push({ key: e.key, category: e.category, code: e.code, name: e.name, matchedPlan: e.matched, ...evaluate(e.plan, e.actual, e.matched) });
+    g.accounts.push({ key: e.key, category: e.category, code: e.code, name: e.name, matchedPlan: e.matched, ...evaluate(e.plan, e.actual, e.matched, comparisonMonths) });
   }
   return [...groups].map(([category, g]) => ({
-    category, accounts: g.accounts, ...evaluate(g.plan, g.actual, g.matched),
+    category, accounts: g.accounts, ...evaluate(g.plan, g.actual, g.matched, comparisonMonths),
   }));
 }
 

@@ -32,6 +32,7 @@ import { QuarterFilter, quarterRanges } from "@/components/QuarterFilter";
 import { SummaryCards } from "@/components/SummaryCards";
 import { FinancialRiskPanel, PeriodFinancialRiskPanel } from "@/components/FinancialRiskPanel";
 import { DetailedFinancialRisk, AnnualForecastPanel } from "@/components/DetailedFinancialRisk";
+import { CumulativeRiskPanel } from "@/components/CumulativeRiskPanel";
 import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
@@ -1436,6 +1437,7 @@ export default function Dashboard() {
           planRows={data.group.filter(g => (["หมวด", "รหัสบัญชี", "รายการบัญชี"] as const).every(k => !filters[k].length || filters[k].some(v => normalizeRiskKey(v) === normalizeRiskKey(g[k]))))}
           expenseIncluded={!filters.ประเภท.length || filters.ประเภท.includes("รายจ่าย")}
         />
+        <CumulativeRiskPanel key={"cumulative-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
         <AnnualForecastPanel key={"forecast-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
 
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}

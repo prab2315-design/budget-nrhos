@@ -41,26 +41,27 @@ function Meter({ item }: { item: RiskAmount }) {
 }
 const statuses = Object.keys(styles) as DetailStatus[];
 
-export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fiscalYear, expenseIncluded }: {
-  actualRows: TRPlanRow[]; planRows: GroupRow[]; periodLabel: string; fiscalYear: number; expenseIncluded: boolean;
+export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fiscalYear, expenseIncluded, comparisonMonths = 12, cumulative = false }: {
+  actualRows: TRPlanRow[]; planRows: GroupRow[]; periodLabel: string; fiscalYear: number; expenseIncluded: boolean; comparisonMonths?: number; cumulative?: boolean;
 }) {
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<DetailStatus | "all">("all");
   const [showAll, setShowAll] = useState(false);
-  const categories = useMemo(() => calculateExpenseDetails(actualRows, planRows).sort(compare), [actualRows, planRows]);
+  const categories = useMemo(() => calculateExpenseDetails(actualRows, planRows, comparisonMonths).sort(compare), [actualRows, planRows, comparisonMonths]);
+  const headingId = cumulative ? "cumulative-detail-heading" : "detailed-risk-heading";
   const activeCategory = categories.find(c => c.category === category);
   const accountRows = (activeCategory ? activeCategory.accounts : categories.flatMap(c => c.accounts)).slice().sort(compare);
   const q = normalizeRiskKey(query).toLowerCase();
   const accounts = accountRows.filter(a => (status === "all" || a.status === status) && (!q || [a.category, a.code, a.name].join(" ").toLowerCase().includes(q)));
   const allAccounts = categories.flatMap(c => c.accounts);
   const displayedAccounts = showAll ? accounts : accounts.slice(0, 25);
-  return <section className="glass-card space-y-5 p-4 sm:p-6" aria-labelledby="detailed-risk-heading">
+  return <section className="glass-card space-y-5 p-4 sm:p-6" aria-labelledby={headingId}>
     <div className="flex items-start gap-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-700"><ChartNoAxesCombined className="size-6" /></span>
       <div>
-        <h2 id="detailed-risk-heading" className="text-lg font-bold tracking-tight">ระบบวิเคราะห์ความเสี่ยงรายหมวดและรายบัญชี</h2>
-        <p className="text-xs text-muted-foreground leading-relaxed">ปีงบประมาณ {fiscalYear} · {periodLabel} · รายจ่ายจริงตามตัวกรอง Dashboard เทียบแผนรายจ่ายทั้งปี (ไม่ใช่แผนรายเดือน)</p>
+        <h2 id={headingId} className="text-lg font-bold tracking-tight">{cumulative ? "ความเสี่ยงรายหมวดและรายบัญชีตามแผนสะสม" : "ระบบวิเคราะห์ความเสี่ยงรายหมวดและรายบัญชี"}</h2>
+        <p className="text-xs text-muted-foreground leading-relaxed">ปีงบประมาณ {fiscalYear} · {periodLabel} · {cumulative ? `ยอดจริงสะสมเทียบแผนรายปี × ${comparisonMonths}/12 (เกณฑ์ประมาณการ)` : "รายจ่ายจริงตามตัวกรอง Dashboard เทียบแผนรายจ่ายทั้งปี (ไม่ใช่แผนรายเดือน)"}</p>
       </div>
     </div>
     {!expenseIncluded ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">ตัวกรองเลือกเฉพาะรายรับ กรุณาเลือกประเภทรายจ่ายหรือทุกประเภทเพื่อวิเคราะห์</p> : <>
@@ -148,7 +149,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
           {accounts.length > 25 && <button type="button" className="mt-3 text-sm font-semibold text-primary underline" onClick={() => setShowAll(!showAll)}>{showAll ? "แสดง 25 รายการแรก" : `แสดงทั้งหมด ${accounts.length} รายการ`}</button>}
         </div>
       </div>
-      <p className="border-t border-black/5 pt-3 text-xs leading-relaxed text-muted-foreground">ฐานแผน: group คอลัมน์ F เฉพาะลำดับมากกว่า 0 · จับคู่ตามหมวด รหัส และชื่อบัญชี · “ตรวจสอบแผน” หมายถึงมีรายจ่ายแต่ไม่มีวงเงินหรือไม่พบแผนที่ตรงกัน · ช่องว่าง/ข้อมูลไม่ถูกต้องไม่ถือเป็นศูนย์หรือปกติ · การประเมินนี้ไม่ใช่สถานะการส่งอีเมล Grafana</p>
+      <p className="border-t border-black/5 pt-3 text-xs leading-relaxed text-muted-foreground">ฐานแผน: group คอลัมน์ F เฉพาะลำดับมากกว่า 0 {cumulative && `· เฉลี่ยสะสม ${comparisonMonths}/12 ของแผนรายปี`} · จับคู่ตามหมวด รหัส และชื่อบัญชี · “ตรวจสอบแผน” หมายถึงมีรายจ่ายแต่ไม่มีวงเงินหรือไม่พบแผนที่ตรงกัน · ช่องว่าง/ข้อมูลไม่ถูกต้องไม่ถือเป็นศูนย์หรือปกติ · การประเมินนี้ไม่ใช่สถานะการส่งอีเมล Grafana</p>
     </>}
   </section>;
 }
