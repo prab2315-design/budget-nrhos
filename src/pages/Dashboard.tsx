@@ -3,6 +3,8 @@ import {
   RefreshCw,
   FileDown,
   Search,
+  ChevronDown,
+  X,
   Clock,
   FileText,
   CalendarDays,
@@ -89,6 +91,185 @@ interface PivotRow {
   values: Map<string, number>; // monthYearKey -> sum of ยอดจริง
   total: number; // sum across all months
   plan: number; // annual plan (แผนปี 2569) for this รหัสบัญชี + รายการบัญชี
+}
+
+/* ─── Selectable table search ──────────────────────────────── */
+
+function normalizeTableSearch(value: string) {
+  return value.normalize("NFC").replace(/\s+/g, " ").trim().toLowerCase();
+}
+
+function TableSearch({
+  value,
+  onChange,
+  rows,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  rows: PivotRow[];
+}) {
+  const [open, setOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const options = useMemo(() => {
+    const categories = [...new Set(rows.map((r) => r.หมวด).filter(Boolean))];
+    return [
+      ...categories.map((category) => ({
+        id: "category:" + category,
+        query: category,
+        label: category,
+        detail: "หมวดบัญชี",
+      })),
+      ...rows.map((r) => ({
+        id: "account:" + r.รหัสบัญชี + "||" + r.รายการบัญชี,
+        query: [r.รหัสบัญชี, r.รายการบัญชี].filter(Boolean).join(" "),
+        label: r.รายการบัญชี || r.รหัสบัญชี,
+        detail: [r.รหัสบัญชี, r.หมวด].filter(Boolean).join(" · "),
+      })),
+    ];
+  }, [rows]);
+
+  const select = (query: string) => {
+    onChange(query);
+    setOpen(false);
+    setActiveIndex(-1);
+  };
+
+  useEffect(() => {
+    if (open && activeIndex >= 0) {
+      document.getElementById("table-search-option-" + activeIndex)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [open, activeIndex]);
+
+  return (
+    <div
+      className="relative z-20 w-full min-w-0 sm:w-80"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget)) {
+          setOpen(false);
+          setActiveIndex(-1);
+        }
+      }}
+    >
+      <div className="glass-input flex min-h-10 items-center gap-2 px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/30">
+        <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <input
+          ref={inputRef}
+          type="text"
+          role="combobox"
+          aria-label="ค้นหาและเลือกรายการบัญชี"
+          aria-autocomplete="list"
+          aria-expanded={open}
+          aria-controls="table-search-options"
+          aria-activedescendant={open && activeIndex >= 0 && activeIndex < options.length ? "table-search-option-" + activeIndex : undefined}
+          autoComplete="off"
+          placeholder="ค้นหาหรือเลือกรายการ..."
+          value={value}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setActiveIndex(-1);
+            setOpen(true);
+          }}
+          onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing) return;
+            if (e.key === "Escape") {
+              setOpen(false);
+              setActiveIndex(-1);
+            } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+              e.preventDefault();
+              setOpen(true);
+              if (options.length) {
+                setActiveIndex((i) =>
+                  e.key === "ArrowDown"
+                    ? Math.min(i + 1, options.length - 1)
+                    : i <= 0 ? options.length - 1 : i - 1,
+                );
+              }
+            } else if (e.key === "Enter" && open) {
+              e.preventDefault();
+              if (activeIndex >= 0 && options[activeIndex]) {
+                select(options[activeIndex].query);
+              } else {
+                setOpen(false);
+              }
+            }
+          }}
+          className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+        />
+        {value && (
+          <button
+            type="button"
+            aria-label="ล้างการค้นหารายการ"
+            title="ล้างการค้นหา"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              onChange("");
+              setActiveIndex(-1);
+              setOpen(true);
+              inputRef.current?.focus();
+            }}
+            className="shrink-0 rounded p-1 text-muted-foreground hover:bg-black/10"
+          >
+            <X className="size-4" aria-hidden="true" />
+          </button>
+        )}
+        <button
+          type="button"
+          aria-label={open ? "ปิดรายการแนะนำ" : "เปิดรายการแนะนำ"}
+          aria-expanded={open}
+          aria-controls="table-search-options"
+          title="เลือกรายการ"
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            if (open) {
+              setOpen(false);
+              setActiveIndex(-1);
+            } else {
+              inputRef.current?.focus();
+              setOpen(true);
+            }
+          }}
+          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-black/10"
+        >
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden="true" />
+        </button>
+      </div>
+      {open && (
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+          <div className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
+            เลือกหมวดหรือรายการบัญชี ({options.length} ตัวเลือก)
+          </div>
+          <div id="table-search-options" role="listbox" aria-label="รายการแนะนำ" className="max-h-72 overflow-y-auto overscroll-contain p-1">
+            {options.length === 0 && (
+              <p className="px-3 py-3 text-sm text-muted-foreground">ไม่พบรายการที่ตรงกับคำค้น</p>
+            )}
+            {options.map((option, index) => (
+              <button
+                key={option.id}
+                id={"table-search-option-" + index}
+                type="button"
+                role="option"
+                tabIndex={-1}
+                aria-selected={index === activeIndex}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => select(option.query)}
+                className={cn(
+                  "block w-full rounded-lg px-3 py-2 text-left hover:bg-slate-100",
+                  index === activeIndex && "bg-primary/10",
+                )}
+              >
+                <span className="block break-words text-sm font-medium text-slate-900">{option.label}</span>
+                <span className="block break-words text-xs text-slate-500">{option.detail}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 }
 
 /* ─── component ────────────────────────────────────────────── */
@@ -632,11 +813,11 @@ export default function Dashboard() {
   }, [filteredData, data]);
 
   const pivotView = useMemo(() => {
-    if (!tableSearch.trim()) return pivotRows;
-    const q = tableSearch.toLowerCase();
+    const q = normalizeTableSearch(tableSearch);
+    if (!q) return pivotRows;
     return pivotRows.filter((r) =>
-      [r.หมวด, r.รหัสบัญชี, r.รายการบัญชี].some((v) =>
-        v.toLowerCase().includes(q),
+      [r.หมวด, r.รหัสบัญชี, r.รายการบัญชี, [r.รหัสบัญชี, r.รายการบัญชี].filter(Boolean).join(" ")].some((v) =>
+        normalizeTableSearch(v).includes(q),
       ),
     );
   }, [pivotRows, tableSearch]);
@@ -1285,18 +1466,9 @@ export default function Dashboard() {
                 บันทึกรายการ ({pivotView.length} รายการ)
               </h2>
             </div>
-            <div className="flex items-center gap-3">
-              {/* Table search */}
-              <div className="glass-input flex items-center gap-2 px-3 py-1.5">
-                <Search className="size-4 shrink-0 text-muted-foreground" />
-                <input
-                  type="text"
-                  placeholder="พิมพ์เพื่อค้นหา..."
-                  value={tableSearch}
-                  onChange={(e) => setTableSearch(e.target.value)}
-                  className="w-48 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
-                />
-              </div>
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Table search: free text and selectable options from the displayed data. */}
+              <TableSearch value={tableSearch} onChange={setTableSearch} rows={pivotView} />
               {/* Export buttons */}
               <button
                 type="button"
