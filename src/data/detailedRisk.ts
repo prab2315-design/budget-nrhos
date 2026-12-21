@@ -35,7 +35,7 @@ function merge(a: Amount, b: Amount) {
 }
 function evaluate(planSum: Amount, actualSum: Amount, matchedPlan: boolean, comparisonMonths: number): RiskAmount {
   // Blank or absent actuals are unknown, not zero. A matched blank plan has no allocated amount.
-  const plan = planSum.invalid || !matchedPlan ? null : planSum.cents / 100 * comparisonMonths / 12;
+  const plan = planSum.invalid || !matchedPlan ? null : comparisonMonths === 12 ? planSum.cents / 100 : planSum.cents / 100 * comparisonMonths / 12;
   const planScaled = planSum.invalid ? 0n : BigInt(planSum.cents) * BigInt(comparisonMonths);
   const actualScaled = actualSum.invalid ? 0n : BigInt(actualSum.cents) * 12n;
   const actual = actualSum.invalid || !actualSum.count ? null : actualSum.cents / 100;
