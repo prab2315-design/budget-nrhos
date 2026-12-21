@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { ChevronRight, ChartNoAxesCombined, Search, TrendingUp } from "lucide-react";
-import { calculateExpenseDetails, calculateAnnualForecast, normalizeRiskKey, type DetailStatus, type RiskAmount } from "@/data/detailedRisk";
+import { calculateExpenseDetails, calculateAnnualForecast, normalizeRiskKey, type DetailStatus, type RiskAmount, type AccountRisk } from "@/data/detailedRisk";
 import type { GroupRow, TRPlanRow } from "@/data/sheets";
 import { formatCurrencyFull, getThaiMonthShort } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,15 @@ const percentage = (r: RiskAmount) => {
 };
 const compare = (a: RiskAmount, b: RiskAmount) => styles[a.status].order - styles[b.status].order || (b.ratio ?? -Infinity) - (a.ratio ?? -Infinity);
 function Status({ status }: { status: DetailStatus }) {
-  return <span className={cn("inline-flex whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold", styles[status].badge)}>{styles[status].label}</span>;
+  return <span className={cn("inline-flex max-w-full whitespace-normal rounded-full px-2.5 py-1 text-center text-xs font-semibold [overflow-wrap:anywhere]", styles[status].badge)}>{styles[status].label}</span>;
+}
+function AccountIdentity({ account: a, showCategory }: { account: AccountRisk; showCategory: boolean }) {
+  return <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
+    <span className="block font-semibold">{a.code || "ไม่ระบุรหัส"}</span>
+    <span className="block leading-relaxed">{a.name || "ไม่ระบุชื่อ"}</span>
+    {showCategory && <span className="block text-muted-foreground">{a.category}</span>}
+    {a.status === "unplanned" && <span className="block text-red-800">{a.matchedPlan ? "ไม่มีวงเงินแผน" : "ไม่พบแผนที่ตรงกับบัญชี"}</span>}
+  </div>;
 }
 function Meter({ item }: { item: RiskAmount }) {
   return <div className="relative h-2.5 rounded-full bg-slate-200" aria-hidden="true">
@@ -46,6 +54,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
   const q = normalizeRiskKey(query).toLowerCase();
   const accounts = accountRows.filter(a => (status === "all" || a.status === status) && (!q || [a.category, a.code, a.name].join(" ").toLowerCase().includes(q)));
   const allAccounts = categories.flatMap(c => c.accounts);
+  const displayedAccounts = showAll ? accounts : accounts.slice(0, 25);
   return <section className="glass-card space-y-5 p-4 sm:p-6" aria-labelledby="detailed-risk-heading">
     <div className="flex items-start gap-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-700"><ChartNoAxesCombined className="size-6" /></span>
@@ -84,18 +93,56 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
             {categories.length === 0 && <p className="py-6 text-center text-sm text-muted-foreground">ไม่พบหมวดรายจ่ายที่ตรงกับตัวกรอง</p>}
           </div>
         </div>
-        <div className="min-w-0 rounded-xl border border-black/10 p-4">
-          <h3 className="font-bold">รายการบัญชี · {activeCategory?.category ?? "ทุกหมวด"}</h3>
+        <div className="@container/risk-accounts min-w-0 rounded-xl border border-black/10 p-4">
+          <h3 className="font-bold [overflow-wrap:anywhere]">รายการบัญชี · {activeCategory?.category ?? "ทุกหมวด"}</h3>
           <div className="my-3 flex flex-wrap gap-2">
             <label className="glass-input flex min-w-[160px] flex-1 items-center gap-2 px-3 py-2"><Search className="size-4 text-muted-foreground" /><input aria-label="ค้นหาบัญชีความเสี่ยง" placeholder="รหัสหรือชื่อบัญชี..." className="min-w-0 w-full bg-transparent text-sm outline-none" value={query} onChange={e => {setQuery(e.target.value); setShowAll(false);}} /></label>
             <select aria-label="กรองสถานะความเสี่ยง" className="glass-input max-w-full px-2 py-2 text-sm" value={status} onChange={e => {setStatus(e.target.value as DetailStatus | "all"); setShowAll(false);}}><option value="all">ทุกสถานะ</option>{statuses.map(s => <option key={s} value={s}>{styles[s].label}</option>)}</select>
           </div>
           <p className="mb-2 text-xs text-muted-foreground">พบ {accounts.length} รายการ · เรียงตามระดับความเสี่ยง</p>
-          <div className="max-h-[400px] overflow-auto">
-            <table className="w-full min-w-[560px] border-collapse text-left text-xs">
-              <thead className="sticky top-0 bg-slate-100 text-slate-700"><tr><th scope="col" className="p-2">รหัส / รายการบัญชี</th><th scope="col" className="p-2 text-right">แผน (บาท)</th><th scope="col" className="p-2 text-right">จริง (บาท)</th><th scope="col" className="p-2 text-right">% / สถานะ</th></tr></thead>
-              <tbody>{(showAll ? accounts : accounts.slice(0, 25)).map(a => <tr key={a.key} className="border-b border-black/5 align-top"><td className="min-w-[170px] p-2"><span className="block font-semibold">{a.code || "ไม่ระบุรหัส"}</span><span>{a.name || "ไม่ระบุชื่อ"}</span>{!activeCategory && <span className="block text-muted-foreground">{a.category}</span>}{a.status === "unplanned" && <span className="block text-red-800">{a.matchedPlan ? "ไม่มีวงเงินแผน" : "ไม่พบแผนที่ตรงกับบัญชี"}</span>}</td><td className="whitespace-nowrap p-2 text-right tabular-nums">{money(a.plan)}</td><td className="whitespace-nowrap p-2 text-right tabular-nums">{money(a.actual)}</td><td className="p-2 text-right"><span className="mb-1 block font-semibold tabular-nums">{percentage(a)}</span><Status status={a.status}/></td></tr>)}</tbody>
+          {/* Use the actual panel width, not the viewport width. The 4-column
+              table is only displayed when all amounts and badges can fit. */}
+          <div className="max-h-[400px] min-w-0 overflow-y-auto">
+            <table className="hidden w-full table-fixed border-collapse text-left text-xs @min-[620px]/risk-accounts:table">
+              <colgroup><col className="w-[40%]" /><col className="w-[21%]" /><col className="w-[21%]" /><col className="w-[18%]" /></colgroup>
+              <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
+                <tr>
+                  <th scope="col" className="p-2 [overflow-wrap:anywhere]">รหัส / รายการบัญชี</th>
+                  <th scope="col" className="p-2 text-right">แผน (บาท)</th>
+                  <th scope="col" className="p-2 text-right">จริง (บาท)</th>
+                  <th scope="col" className="p-2 text-right">% / สถานะ</th>
+                </tr>
+              </thead>
+              <tbody>{displayedAccounts.map(a => (
+                <tr key={a.key} className="border-b border-black/5 align-top">
+                  <td className="p-2"><AccountIdentity account={a} showCategory={!activeCategory} /></td>
+                  <td className="p-2 text-right tabular-nums [overflow-wrap:anywhere]">{money(a.plan)}</td>
+                  <td className="p-2 text-right tabular-nums [overflow-wrap:anywhere]">{money(a.actual)}</td>
+                  <td className="p-2 text-right"><span className="mb-1 block font-semibold tabular-nums [overflow-wrap:anywhere]">{percentage(a)}</span><Status status={a.status}/></td>
+                </tr>
+              ))}</tbody>
             </table>
+            <ul aria-label="รายการบัญชีความเสี่ยง" className="space-y-2 @min-[620px]/risk-accounts:hidden">
+              {displayedAccounts.map(a => (
+                <li key={a.key} className="min-w-0 rounded-lg border border-black/10 bg-slate-50/60 p-3 text-xs">
+                  <AccountIdentity account={a} showCategory={!activeCategory} />
+                  <dl className="mt-3 grid min-w-0 grid-cols-2 gap-3 border-t border-black/10 pt-2 @min-[410px]/risk-accounts:grid-cols-3">
+                    <div className="min-w-0">
+                      <dt className="text-muted-foreground">แผน (บาท)</dt>
+                      <dd className="mt-1 font-semibold tabular-nums [overflow-wrap:anywhere]">{money(a.plan)}</dd>
+                    </div>
+                    <div className="min-w-0">
+                      <dt className="text-muted-foreground">จริง (บาท)</dt>
+                      <dd className="mt-1 font-semibold tabular-nums [overflow-wrap:anywhere]">{money(a.actual)}</dd>
+                    </div>
+                    <div className="col-span-2 min-w-0 @min-[410px]/risk-accounts:col-span-1">
+                      <dt className="text-muted-foreground">% / สถานะ</dt>
+                      <dd className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5"><span className="font-semibold tabular-nums [overflow-wrap:anywhere]">{percentage(a)}</span><Status status={a.status}/></dd>
+                    </div>
+                  </dl>
+                </li>
+              ))}
+            </ul>
             {!accounts.length && <p className="py-6 text-center text-sm text-muted-foreground">ไม่พบรายการบัญชี</p>}
           </div>
           {accounts.length > 25 && <button type="button" className="mt-3 text-sm font-semibold text-primary underline" onClick={() => setShowAll(!showAll)}>{showAll ? "แสดง 25 รายการแรก" : `แสดงทั้งหมด ${accounts.length} รายการ`}</button>}
