@@ -17,7 +17,7 @@ import { fetchAllData, AVAILABLE_FISCAL_YEARS, type SheetData, type TRPlanRow } 
 import { calculatePeriodRisk } from "@/data/financialRisk";
 import { normalizeRiskKey } from "@/data/detailedRisk";
 import { ensureThaiFont } from "@/lib/pdfFont";
-import { buildTableCsv, createTablePdf, tableExportFilename } from "@/lib/tableExport";
+import { buildTableCsv, createTablePdf, resolveTableMonth, scopeTableRowsByMonth, tableExportFilename } from "@/lib/tableExport";
 import {
   getThaiMonth,
   getThaiMonthShort,
@@ -303,6 +303,7 @@ export default function Dashboard() {
 
   // Table search & pagination
   const [tableSearch, setTableSearch] = useState("");
+  const [tableMonth, setTableMonth] = useState("all");
   const [tablePage, setTablePage] = useState(0);
   const PAGE_SIZE = 20;
 
@@ -338,6 +339,7 @@ export default function Dashboard() {
     setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
     setTablePage(0);
     setTableSearch("");
+    setTableMonth("all");
     setLoading(true);
     setReportMonth(9);
   };
@@ -361,6 +363,7 @@ export default function Dashboard() {
     setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
     setSelectedQuarter(null);
     setTableSearch("");
+    setTableMonth("all");
   };
 
   const printMonthlyReport = async () => {
@@ -733,7 +736,7 @@ export default function Dashboard() {
 
   /* ─── pivot table (rows: หมวด×รหัสบัญชี, columns: เดือน) ── */
 
-  const pivotMonths = useMemo(() => {
+  const availablePivotMonths = useMemo(() => {
     const seen = new Set<string>();
     const months: { key: string; label: string }[] = [];
     for (const r of filteredData) {
@@ -750,6 +753,20 @@ export default function Dashboard() {
     }
     return months.sort((a, b) => a.key.localeCompare(b.key));
   }, [filteredData]);
+
+  const activeTableMonth = resolveTableMonth(tableMonth, availablePivotMonths);
+  const pivotMonths = useMemo(
+    () => activeTableMonth === "all"
+      ? availablePivotMonths
+      : availablePivotMonths.filter(m => m.key === activeTableMonth),
+    [availablePivotMonths, activeTableMonth],
+  );
+
+  // A changed Dashboard filter may remove the locally selected month.
+  // Restore all available months instead of retaining an invalid selection.
+  useEffect(() => {
+    if (data && activeTableMonth !== tableMonth) setTableMonth(activeTableMonth);
+  }, [data, tableMonth, activeTableMonth]);
 
   const pivotRows = useMemo<PivotRow[]>(() => {
     const rowMap = new Map<string, PivotRow>();
@@ -815,15 +832,17 @@ export default function Dashboard() {
     });
   }, [filteredData, data]);
 
+  const scopedPivotRows = useMemo(() => scopeTableRowsByMonth(pivotRows, activeTableMonth), [pivotRows, activeTableMonth]);
+
   const pivotView = useMemo(() => {
     const q = normalizeTableSearch(tableSearch);
-    if (!q) return pivotRows;
-    return pivotRows.filter((r) =>
+    if (!q) return scopedPivotRows;
+    return scopedPivotRows.filter((r) =>
       [r.หมวด, r.รหัสบัญชี, r.รายการบัญชี, [r.รหัสบัญชี, r.รายการบัญชี].filter(Boolean).join(" ")].some((v) =>
         normalizeTableSearch(v).includes(q),
       ),
     );
-  }, [pivotRows, tableSearch]);
+  }, [scopedPivotRows, tableSearch]);
 
   const tableTotalPages = Math.max(1, Math.ceil(pivotView.length / PAGE_SIZE));
   const safePage = Math.min(tablePage, tableTotalPages - 1);
@@ -847,7 +866,7 @@ export default function Dashboard() {
   // Reset to first page when data or search changes
   useEffect(() => {
     setTablePage(0);
-  }, [tableSearch, filteredData]);
+  }, [tableSearch, filteredData, activeTableMonth]);
 
   /* ─── exports ───────────────────────────────────── */
 
@@ -858,7 +877,7 @@ export default function Dashboard() {
       const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
       const a = document.createElement("a");
       a.href = url;
-      a.download = tableExportFilename(fiscalYear, "csv");
+      a.download = tableExportFilename(fiscalYear, "csv", new Date(), activeTableMonth);
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -867,21 +886,21 @@ export default function Dashboard() {
     } catch {
       toast.error("ไม่สามารถส่งออก CSV ได้ กรุณาลองใหม่");
     }
-  }, [pivotView, pivotMonths, fiscalYear]);
+  }, [pivotView, pivotMonths, fiscalYear, activeTableMonth]);
 
   const exportPDF = useCallback(async () => {
     if (!pivotView.length) return;
     setExportingTablePdf(true);
     try {
       const doc = await createTablePdf(pivotView, pivotMonths, fiscalYear);
-      doc.save(tableExportFilename(fiscalYear, "pdf"));
+      doc.save(tableExportFilename(fiscalYear, "pdf", new Date(), activeTableMonth));
       toast.success(`ส่งออก PDF จำนวน ${pivotView.length} รายการแล้ว`);
     } catch (error) {
       toast.error("ไม่สามารถสร้าง PDF ได้", { description: error instanceof Error ? error.message : "กรุณาลองใหม่" });
     } finally {
       setExportingTablePdf(false);
     }
-  }, [pivotView, pivotMonths, fiscalYear]);
+  }, [pivotView, pivotMonths, fiscalYear, activeTableMonth]);
 
   /* ─── full-document PDF export (รายงานเบิกจ่ายเงินแผน/รายจ่าย สปส.4_ร) ─── */
 
@@ -1398,13 +1417,29 @@ export default function Dashboard() {
         </>}
         {/* ── Data Table ─────────────────── */}
         <div className="glass-card p-5">
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-            <div>
+          <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+            <div className="shrink-0">
               <h2 className="text-lg font-bold tracking-tight text-foreground">
                 บันทึกรายการ ({pivotView.length} รายการ)
               </h2>
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-3">
+              <label className="glass-input flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-sm sm:w-auto">
+                <CalendarDays className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">เดือนในตาราง</span>
+                <select
+                  aria-label="เลือกเดือนในบันทึกรายการ"
+                  value={activeTableMonth}
+                  onChange={e => { setTableMonth(e.target.value); setTablePage(0); }}
+                  className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-w-32"
+                >
+                  <option value="all">ทุกเดือน</option>
+                  {availablePivotMonths.map(m => {
+                    const [year, month] = m.key.split("-").map(Number);
+                    return <option key={m.key} value={m.key}>{getThaiMonth(month)} {toBuddhistYear(year)}</option>;
+                  })}
+                </select>
+              </label>
               {/* Table search: free text and selectable options from the displayed data. */}
               <TableSearch value={tableSearch} onChange={setTableSearch} rows={pivotView} />
               {/* Export buttons */}
