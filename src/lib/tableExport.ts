@@ -17,6 +17,23 @@ export interface TableExportMonth {
   label: string;
 }
 
+// Scope only the records card, without changing the annual plan or global filters.
+// Explicit zero values remain valid rows; a missing record is not invented.
+export function scopeTableRowsByMonth<T extends { values: Map<string, number>; total: number }>(
+  rows: T[],
+  month: string,
+): T[] {
+  if (month === "all") return rows;
+  return rows.flatMap(row => {
+    const amount = row.values.get(month);
+    return amount === undefined ? [] : [{ ...row, values: new Map([[month, amount]]), total: amount }];
+  });
+}
+
+export function resolveTableMonth(month: string, availableMonths: readonly TableExportMonth[]): string {
+  return availableMonths.some(m => m.key === month) ? month : "all";
+}
+
 type Cell = string | number;
 
 // Keep the same ordering, fiscal year, amounts, and month selection as the table.
@@ -61,9 +78,10 @@ export function splitTableMonths(months: readonly TableExportMonth[]): TableExpo
   return sections;
 }
 
-export function tableExportFilename(fiscalYear: number, extension: "pdf" | "csv", now = new Date()): string {
+export function tableExportFilename(fiscalYear: number, extension: "pdf" | "csv", now = new Date(), month = "all"): string {
   const date = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
-  return `budget_records_${fiscalYear}_${date}.${extension}`;
+  const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `_${month}` : "";
+  return `budget_records_${fiscalYear}${period}_${date}.${extension}`;
 }
 
 export async function createTablePdf(
