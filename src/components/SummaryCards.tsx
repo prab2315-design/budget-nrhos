@@ -61,34 +61,34 @@ export function SummaryCards({
   ];
 
   return (
-    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid min-w-0 grid-cols-1 gap-3 @min-[450px]:grid-cols-2 @min-[920px]:grid-cols-4">
       {cards.map((card) => {
         const Icon = card.icon;
         return (
           <div
             key={card.title}
             className={cn(
-              "glass-card group relative overflow-hidden p-5 transition-all duration-200",
+              "glass-card group @container/card relative min-w-0 overflow-hidden p-4 transition-all duration-200",
               "hover:shadow-lg hover:shadow-black/10 hover:scale-[1.01]"
             )}
           >
-            <div className="flex items-start justify-between">
-              <div className="flex-1">
+            <div className="flex min-w-0 flex-col">
+              <div className="min-w-0 flex-1">
                 <div>
-                  <p className="text-sm font-bold tracking-tight text-foreground">
+                  <p className="min-h-10 pr-11 text-sm font-bold leading-snug tracking-tight text-foreground">
                     {card.title}
                   </p>
                 </div>
-                <p className="mt-1 text-xs font-medium text-muted-foreground">
+                <p className="mt-0.5 min-h-8 text-xs font-medium text-muted-foreground">
                   {card.subtitle}
                 </p>
-                <p className="mt-2 text-3xl font-bold tracking-tight text-foreground">
+                <p className="mt-1 font-bold tracking-tight tabular-nums text-foreground [font-size:clamp(1rem,10cqi,1.875rem)] [overflow-wrap:anywhere]">
                   {card.value === null ? "—" : formatCurrencyFull(card.value)}
                 </p>
               </div>
               <div
                 className={cn(
-                  "flex size-10 shrink-0 items-center justify-center rounded-xl transition-colors",
+                  "absolute right-4 top-4 flex size-9 shrink-0 items-center justify-center rounded-xl transition-colors",
                   card.bgColor
                 )}
               >
