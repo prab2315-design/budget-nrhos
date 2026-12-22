@@ -18,15 +18,21 @@ export interface TableExportMonth {
 }
 
 // Scope only the records card, without changing the annual plan or global filters.
+// Include all recorded months from the fiscal-year start through the chosen month.
 // Explicit zero values remain valid rows; a missing record is not invented.
 export function scopeTableRowsByMonth<T extends { values: Map<string, number>; total: number }>(
   rows: T[],
   month: string,
 ): T[] {
   if (month === "all") return rows;
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return [];
+  const [year, monthNumber] = month.split("-").map(Number);
+  const fiscalStart = `${monthNumber >= 10 ? year : year - 1}-10`;
   return rows.flatMap(row => {
-    const amount = row.values.get(month);
-    return amount === undefined ? [] : [{ ...row, values: new Map([[month, amount]]), total: amount }];
+    const values = new Map([...row.values].filter(([key]) => key >= fiscalStart && key <= month));
+    if (!values.size) return [];
+    const total = [...values.values()].reduce((sum, amount) => sum + amount, 0);
+    return [{ ...row, values, total }];
   });
 }
 
@@ -80,7 +86,7 @@ export function splitTableMonths(months: readonly TableExportMonth[]): TableExpo
 
 export function tableExportFilename(fiscalYear: number, extension: "pdf" | "csv", now = new Date(), month = "all"): string {
   const date = now.toLocaleDateString("sv-SE", { timeZone: "Asia/Bangkok" });
-  const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `_${month}` : "";
+  const period = /^\d{4}-(0[1-9]|1[0-2])$/.test(month) ? `_through_${month}` : "";
   return `budget_records_${fiscalYear}${period}_${date}.${extension}`;
 }
 
