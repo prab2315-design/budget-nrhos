@@ -17,6 +17,7 @@ import { fetchAllData, AVAILABLE_FISCAL_YEARS, type SheetData, type TRPlanRow } 
 import { calculatePeriodRisk } from "@/data/financialRisk";
 import { normalizeRiskKey } from "@/data/detailedRisk";
 import { ensureThaiFont } from "@/lib/pdfFont";
+import { buildTableCsv, createTablePdf, tableExportFilename } from "@/lib/tableExport";
 import {
   getThaiMonth,
   getThaiMonthShort,
@@ -42,10 +43,6 @@ import { ExpenseBreakdown, type ExpenseBreakdownRow } from "@/components/Expense
 import { MophEmblem } from "@/components/MophEmblem";
 import { downloadMonthlyReport, fiscalMonths, hasMonthlyActuals } from "@/lib/monthlyReport";
 import { toast } from "sonner";
-
-// Logo URL for PDF export header
-const LOGO_URL =
-  "https://drive.google.com/uc?export=view&id=1OiPZmllonp6nEyLamaes972FCi23Qbxz";
 
 /* ─── helpers ──────────────────────────────────────────────── */
 
@@ -288,6 +285,7 @@ export default function Dashboard() {
   const [syncing, setSyncing] = useState(false);
   const requestSequence = useRef(0);
   const [exporting, setExporting] = useState(false);
+  const [exportingTablePdf, setExportingTablePdf] = useState(false);
   const [reportMonth, setReportMonth] = useState(9);
   const [printingReport, setPrintingReport] = useState(false);
 
@@ -854,112 +852,36 @@ export default function Dashboard() {
   /* ─── exports ───────────────────────────────────── */
 
   const exportCSV = useCallback(() => {
-    if (!filteredData.length) return;
-    const headers = [
-      "เดือน",
-      "รหัสบัญชี",
-      "หมวด",
-      "รายการบัญชี",
-      "ยอดจริง",
-      "ประเภท",
-    ];
-    const rows = filteredData.map((r) => [
-      r.เดือน,
-      r.รหัสบัญชี,
-      r.หมวด,
-      r.รายการบัญชี,
-      String(r.ยอดจริง),
-      r.ประเภท,
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) =>
-        row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","),
-      )
-      .join("\n");
-    const bom = "\uFEFF";
-    const blob = new Blob([bom + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `budget_data_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [filteredData]);
-
-  const exportPDF = useCallback(() => {
-    if (!filteredData.length) return;
-    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-
-    // Logo
+    if (!pivotView.length) return;
     try {
-      doc.addImage(LOGO_URL, "PNG", 12, 10, 18, 18);
+      const csv = buildTableCsv(pivotView, pivotMonths, fiscalYear);
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = tableExportFilename(fiscalYear, "csv");
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`ส่งออก CSV จำนวน ${pivotView.length} รายการแล้ว`);
     } catch {
-      // ignore if logo fails to load
+      toast.error("ไม่สามารถส่งออก CSV ได้ กรุณาลองใหม่");
     }
+  }, [pivotView, pivotMonths, fiscalYear]);
 
-    // Title
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(14);
-    doc.text(`แผนรายรับ รายจ่าย เงินบำรุงโรงพยาบาลนางรอง ปีงบประมาณ ${fiscalYear}`, 34, 17);
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "normal");
-    doc.text(
-      `วันที่พิมพ์: ${new Date().toLocaleDateString("th-TH")} | จำนวนรายการ: ${filteredData.length}`,
-      34,
-      24,
-    );
-
-    const head = [
-      ["เดือน", "รหัสบัญชี", "หมวด", "รายการบัญชี", "ยอดจริง", "ประเภท"],
-    ];
-    const body = filteredData.map((r) => [
-      r.เดือน,
-      r.รหัสบัญชี,
-      r.หมวด,
-      r.รายการบัญชี,
-      r.ยอดจริง.toLocaleString("th-TH", { minimumFractionDigits: 2 }),
-      r.ประเภท,
-    ]);
-
-    autoTable(doc, {
-      startY: 30,
-      head,
-      body,
-      styles: {
-        fontSize: 7,
-        cellPadding: 1.5,
-        overflow: "linebreak",
-        font: "helvetica",
-      },
-      headStyles: {
-        fillColor: [59, 130, 246],
-        textColor: 255,
-        fontStyle: "bold",
-        fontSize: 7,
-      },
-      alternateRowStyles: { fillColor: [240, 245, 255] },
-      columnStyles: {
-        0: { cellWidth: 44 },
-        1: { cellWidth: 30 },
-        2: { cellWidth: 44 },
-        3: { cellWidth: 85, halign: "left" },
-        4: { cellWidth: 44, halign: "right" },
-        5: { cellWidth: 24 },
-      },
-      margin: { left: 12, right: 12 },
-      didDrawPage: (data) => {
-        doc.setFontSize(7);
-        doc.setFont("helvetica", "normal");
-        doc.text(
-          `หน้า ${doc.getCurrentPageInfo().pageNumber}`,
-          doc.internal.pageSize.getWidth() - 20,
-          doc.internal.pageSize.getHeight() - 8,
-        );
-      },
-    });
-
-    doc.save(`budget_data_${new Date().toISOString().slice(0, 10)}.pdf`);
-  }, [filteredData, fiscalYear]);
+  const exportPDF = useCallback(async () => {
+    if (!pivotView.length) return;
+    setExportingTablePdf(true);
+    try {
+      const doc = await createTablePdf(pivotView, pivotMonths, fiscalYear);
+      doc.save(tableExportFilename(fiscalYear, "pdf"));
+      toast.success(`ส่งออก PDF จำนวน ${pivotView.length} รายการแล้ว`);
+    } catch (error) {
+      toast.error("ไม่สามารถสร้าง PDF ได้", { description: error instanceof Error ? error.message : "กรุณาลองใหม่" });
+    } finally {
+      setExportingTablePdf(false);
+    }
+  }, [pivotView, pivotMonths, fiscalYear]);
 
   /* ─── full-document PDF export (รายงานเบิกจ่ายเงินแผน/รายจ่าย สปส.4_ร) ─── */
 
@@ -1482,14 +1404,15 @@ export default function Dashboard() {
                 บันทึกรายการ ({pivotView.length} รายการ)
               </h2>
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-3">
               {/* Table search: free text and selectable options from the displayed data. */}
               <TableSearch value={tableSearch} onChange={setTableSearch} rows={pivotView} />
               {/* Export buttons */}
               <button
                 type="button"
                 onClick={exportDocumentPDF}
-                disabled={exporting || !filteredData.length}
+                disabled={exporting || !data?.trplan.length}
+                title="รายงานทางการทั้งปี ไม่ขึ้นกับผลการค้นหาตาราง"
                 className="flex items-center gap-1.5 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/25 disabled:opacity-40"
               >
                 <FileText
@@ -1500,20 +1423,22 @@ export default function Dashboard() {
               <button
                 type="button"
                 onClick={exportPDF}
-                disabled={!filteredData.length}
+                disabled={exportingTablePdf || !pivotView.length}
+                title="ดาวน์โหลดตารางตามผลการค้นหาครบทุกหน้า (PDF)"
                 className="flex items-center gap-1.5 rounded-lg bg-orange-500/15 px-3 py-1.5 text-xs font-medium text-orange-600 transition-colors hover:bg-orange-500/25 disabled:opacity-40"
               >
-                <FileDown className="size-3.5" />
-                PDF
+                <FileDown className={cn("size-3.5", exportingTablePdf && "animate-pulse")} />
+                {exportingTablePdf ? "กำลังสร้าง PDF..." : "ดาวน์โหลด PDF"}
               </button>
               <button
                 type="button"
                 onClick={exportCSV}
-                disabled={!filteredData.length}
+                disabled={!pivotView.length}
+                title="ดาวน์โหลดตารางตามผลการค้นหาครบทุกหน้า (CSV)"
                 className="flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
               >
                 <FileDown className="size-3.5" />
-                CSV
+                ดาวน์โหลด CSV
               </button>
             </div>
           </div>
