@@ -21,8 +21,11 @@ const percentage = (r: RiskAmount) => {
   return `${r.ratio.toFixed(2)}%`;
 };
 const compare = (a: RiskAmount, b: RiskAmount) => styles[a.status].order - styles[b.status].order || (b.ratio ?? -Infinity) - (a.ratio ?? -Infinity);
-function Status({ status }: { status: DetailStatus }) {
-  return <span className={cn("inline-flex max-w-full whitespace-normal rounded-full px-2.5 py-1 text-center text-xs font-semibold [overflow-wrap:anywhere]", styles[status].badge)}>{styles[status].label}</span>;
+function riskLabel(status: DetailStatus, cumulative: boolean) {
+  return cumulative && status === "critical" ? "สูงกว่าเกณฑ์" : cumulative && status === "normal" ? "อยู่ในเกณฑ์" : styles[status].label;
+}
+function Status({ status, cumulative = false }: { status: DetailStatus; cumulative?: boolean }) {
+  return <span className={cn("inline-flex max-w-full whitespace-normal rounded-full px-2.5 py-1 text-center text-xs font-semibold [overflow-wrap:anywhere]", styles[status].badge)}>{riskLabel(status, cumulative)}</span>;
 }
 function AccountIdentity({ account: a, showCategory }: { account: AccountRisk; showCategory: boolean }) {
   return <div className="min-w-0 space-y-0.5 [overflow-wrap:anywhere]">
@@ -41,32 +44,33 @@ function Meter({ item }: { item: RiskAmount }) {
 }
 const statuses = Object.keys(styles) as DetailStatus[];
 
-export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fiscalYear, expenseIncluded }: {
-  actualRows: TRPlanRow[]; planRows: GroupRow[]; periodLabel: string; fiscalYear: number; expenseIncluded: boolean;
+export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fiscalYear, expenseIncluded, comparisonMonths = 12, cumulative = false }: {
+  actualRows: TRPlanRow[]; planRows: GroupRow[]; periodLabel: string; fiscalYear: number; expenseIncluded: boolean; comparisonMonths?: number; cumulative?: boolean;
 }) {
   const [category, setCategory] = useState("");
   const [query, setQuery] = useState("");
   const [status, setStatus] = useState<DetailStatus | "all">("all");
   const [showAll, setShowAll] = useState(false);
-  const categories = useMemo(() => calculateExpenseDetails(actualRows, planRows).sort(compare), [actualRows, planRows]);
+  const categories = useMemo(() => calculateExpenseDetails(actualRows, planRows, comparisonMonths).sort(compare), [actualRows, planRows, comparisonMonths]);
+  const headingId = cumulative ? "cumulative-detail-heading" : "detailed-risk-heading";
   const activeCategory = categories.find(c => c.category === category);
   const accountRows = (activeCategory ? activeCategory.accounts : categories.flatMap(c => c.accounts)).slice().sort(compare);
   const q = normalizeRiskKey(query).toLowerCase();
   const accounts = accountRows.filter(a => (status === "all" || a.status === status) && (!q || [a.category, a.code, a.name].join(" ").toLowerCase().includes(q)));
   const allAccounts = categories.flatMap(c => c.accounts);
   const displayedAccounts = showAll ? accounts : accounts.slice(0, 25);
-  return <section className="glass-card space-y-5 p-4 sm:p-6" aria-labelledby="detailed-risk-heading">
+  return <section className="glass-card space-y-5 p-4 sm:p-6" aria-labelledby={headingId}>
     <div className="flex items-start gap-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-indigo-500/10 text-indigo-700"><ChartNoAxesCombined className="size-6" /></span>
       <div>
-        <h2 id="detailed-risk-heading" className="text-lg font-bold tracking-tight">ระบบวิเคราะห์ความเสี่ยงรายหมวดและรายบัญชี</h2>
-        <p className="text-xs text-muted-foreground leading-relaxed">ปีงบประมาณ {fiscalYear} · {periodLabel} · รายจ่ายจริงตามตัวกรอง Dashboard เทียบแผนรายจ่ายทั้งปี (ไม่ใช่แผนรายเดือน)</p>
+        <h2 id={headingId} className="text-lg font-bold tracking-tight">{cumulative ? "ความเสี่ยงรายหมวดและรายบัญชีตามแผนสะสม" : "ระบบวิเคราะห์ความเสี่ยงรายหมวดและรายบัญชี"}</h2>
+        <p className="text-xs text-muted-foreground leading-relaxed">ปีงบประมาณ {fiscalYear} · {periodLabel} · {cumulative ? `ยอดจริงสะสมเทียบแผนรายปี × ${comparisonMonths}/12 (เกณฑ์ประมาณการ)` : "รายจ่ายจริงตามตัวกรอง Dashboard เทียบแผนรายจ่ายทั้งปี (ไม่ใช่แผนรายเดือน)"}</p>
       </div>
     </div>
     {!expenseIncluded ? <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-700">ตัวกรองเลือกเฉพาะรายรับ กรุณาเลือกประเภทรายจ่ายหรือทุกประเภทเพื่อวิเคราะห์</p> : <>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
         {statuses.map(s => <button key={s} type="button" aria-pressed={status === s} onClick={() => {setCategory(""); setStatus(status === s ? "all" : s); setShowAll(false);}} className={cn("rounded-xl border border-black/5 p-3 text-left transition hover:shadow-sm", styles[s].badge, status === s && "ring-2 ring-offset-2 ring-slate-500")}>
-          <span className="block text-xs font-semibold">{styles[s].label}</span><span className="text-2xl font-bold tabular-nums">{allAccounts.filter(a => a.status === s).length}</span><span className="ml-1 text-xs">รายการ</span>
+          <span className="block text-xs font-semibold">{riskLabel(s, cumulative)}</span><span className="text-2xl font-bold tabular-nums">{allAccounts.filter(a => a.status === s).length}</span><span className="ml-1 text-xs">รายการ</span>
         </button>)}
       </div>
       <div className="grid min-w-0 gap-5 xl:grid-cols-2">
@@ -82,11 +86,11 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
             {categories.map(c => <button key={c.category} type="button" aria-pressed={activeCategory?.category === c.category} onClick={() => {setCategory(activeCategory?.category === c.category ? "" : c.category); setStatus("all"); setQuery(""); setShowAll(false);}} className={cn("block w-full rounded-lg border p-3 text-left transition hover:border-indigo-300", activeCategory?.category === c.category ? "border-indigo-400 bg-indigo-50" : "border-transparent bg-slate-50/70")}>
               <div className="mb-2 flex flex-wrap items-start justify-between gap-2">
                 <span className="min-w-0 flex-1 basis-36 break-words text-sm font-semibold">{c.category}</span>
-                <div className="flex shrink-0 items-center gap-2"><span className="text-sm font-bold tabular-nums">{percentage(c)}</span><Status status={c.status}/><ChevronRight className="size-4 text-muted-foreground" /></div>
+                <div className="flex shrink-0 items-center gap-2"><span className="text-sm font-bold tabular-nums">{percentage(c)}</span><Status status={c.status} cumulative={cumulative}/><ChevronRight className="size-4 text-muted-foreground" /></div>
               </div>
               <Meter item={c}/>
               <div className="mt-2 flex flex-wrap justify-between gap-x-3 text-[11px] text-muted-foreground">
-                <span>จริง {money(c.actual)} บาท</span><span>แผน {money(c.plan)} บาท</span>
+                <span>จริง {money(c.actual)} บาท</span><span>{cumulative ? "เกณฑ์ประมาณการ" : "แผน"} {money(c.plan)} บาท</span>
                 {c.accounts.some(a => a.status === "critical" || a.status === "unplanned" || a.status === "warning") && <span className="text-amber-800">มีบัญชีที่ต้องเฝ้าระวัง/ตรวจสอบ {c.accounts.filter(a => ["critical", "unplanned", "warning"].includes(a.status)).length} รายการ</span>}
               </div>
             </button>)}
@@ -97,7 +101,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
           <h3 className="font-bold [overflow-wrap:anywhere]">รายการบัญชี · {activeCategory?.category ?? "ทุกหมวด"}</h3>
           <div className="my-3 flex flex-wrap gap-2">
             <label className="glass-input flex min-w-[160px] flex-1 items-center gap-2 px-3 py-2"><Search className="size-4 text-muted-foreground" /><input aria-label="ค้นหาบัญชีความเสี่ยง" placeholder="รหัสหรือชื่อบัญชี..." className="min-w-0 w-full bg-transparent text-sm outline-none" value={query} onChange={e => {setQuery(e.target.value); setShowAll(false);}} /></label>
-            <select aria-label="กรองสถานะความเสี่ยง" className="glass-input max-w-full px-2 py-2 text-sm" value={status} onChange={e => {setStatus(e.target.value as DetailStatus | "all"); setShowAll(false);}}><option value="all">ทุกสถานะ</option>{statuses.map(s => <option key={s} value={s}>{styles[s].label}</option>)}</select>
+            <select aria-label="กรองสถานะความเสี่ยง" className="glass-input max-w-full px-2 py-2 text-sm" value={status} onChange={e => {setStatus(e.target.value as DetailStatus | "all"); setShowAll(false);}}><option value="all">ทุกสถานะ</option>{statuses.map(s => <option key={s} value={s}>{riskLabel(s, cumulative)}</option>)}</select>
           </div>
           <p className="mb-2 text-xs text-muted-foreground">พบ {accounts.length} รายการ · เรียงตามระดับความเสี่ยง</p>
           {/* Use the actual panel width, not the viewport width. The 4-column
@@ -108,7 +112,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
               <thead className="sticky top-0 z-10 bg-slate-100 text-slate-700">
                 <tr>
                   <th scope="col" className="p-2 [overflow-wrap:anywhere]">รหัส / รายการบัญชี</th>
-                  <th scope="col" className="p-2 text-right">แผน (บาท)</th>
+                  <th scope="col" className="p-2 text-right">{cumulative ? "เกณฑ์ (บาท)" : "แผน (บาท)"}</th>
                   <th scope="col" className="p-2 text-right">จริง (บาท)</th>
                   <th scope="col" className="p-2 text-right">% / สถานะ</th>
                 </tr>
@@ -118,7 +122,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
                   <td className="p-2"><AccountIdentity account={a} showCategory={!activeCategory} /></td>
                   <td className="p-2 text-right tabular-nums [overflow-wrap:anywhere]">{money(a.plan)}</td>
                   <td className="p-2 text-right tabular-nums [overflow-wrap:anywhere]">{money(a.actual)}</td>
-                  <td className="p-2 text-right"><span className="mb-1 block font-semibold tabular-nums [overflow-wrap:anywhere]">{percentage(a)}</span><Status status={a.status}/></td>
+                  <td className="p-2 text-right"><span className="mb-1 block font-semibold tabular-nums [overflow-wrap:anywhere]">{percentage(a)}</span><Status status={a.status} cumulative={cumulative}/></td>
                 </tr>
               ))}</tbody>
             </table>
@@ -128,7 +132,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
                   <AccountIdentity account={a} showCategory={!activeCategory} />
                   <dl className="mt-3 grid min-w-0 grid-cols-2 gap-3 border-t border-black/10 pt-2 @min-[410px]/risk-accounts:grid-cols-3">
                     <div className="min-w-0">
-                      <dt className="text-muted-foreground">แผน (บาท)</dt>
+                      <dt className="text-muted-foreground">{cumulative ? "เกณฑ์ (บาท)" : "แผน (บาท)"}</dt>
                       <dd className="mt-1 font-semibold tabular-nums [overflow-wrap:anywhere]">{money(a.plan)}</dd>
                     </div>
                     <div className="min-w-0">
@@ -137,7 +141,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
                     </div>
                     <div className="col-span-2 min-w-0 @min-[410px]/risk-accounts:col-span-1">
                       <dt className="text-muted-foreground">% / สถานะ</dt>
-                      <dd className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5"><span className="font-semibold tabular-nums [overflow-wrap:anywhere]">{percentage(a)}</span><Status status={a.status}/></dd>
+                      <dd className="mt-1 flex min-w-0 flex-wrap items-center gap-1.5"><span className="font-semibold tabular-nums [overflow-wrap:anywhere]">{percentage(a)}</span><Status status={a.status} cumulative={cumulative}/></dd>
                     </div>
                   </dl>
                 </li>
@@ -148,7 +152,7 @@ export function DetailedFinancialRisk({ actualRows, planRows, periodLabel, fisca
           {accounts.length > 25 && <button type="button" className="mt-3 text-sm font-semibold text-primary underline" onClick={() => setShowAll(!showAll)}>{showAll ? "แสดง 25 รายการแรก" : `แสดงทั้งหมด ${accounts.length} รายการ`}</button>}
         </div>
       </div>
-      <p className="border-t border-black/5 pt-3 text-xs leading-relaxed text-muted-foreground">ฐานแผน: group คอลัมน์ F เฉพาะลำดับมากกว่า 0 · จับคู่ตามหมวด รหัส และชื่อบัญชี · “ตรวจสอบแผน” หมายถึงมีรายจ่ายแต่ไม่มีวงเงินหรือไม่พบแผนที่ตรงกัน · ช่องว่าง/ข้อมูลไม่ถูกต้องไม่ถือเป็นศูนย์หรือปกติ · การประเมินนี้ไม่ใช่สถานะการส่งอีเมล Grafana</p>
+      <p className="border-t border-black/5 pt-3 text-xs leading-relaxed text-muted-foreground">ฐานแผน: group คอลัมน์ F เฉพาะลำดับมากกว่า 0 {cumulative && `· เฉลี่ยสะสม ${comparisonMonths}/12 ของแผนรายปี`} · จับคู่ตามหมวด รหัส และชื่อบัญชี · “ตรวจสอบแผน” หมายถึงมีรายจ่ายแต่ไม่มีวงเงินหรือไม่พบแผนที่ตรงกัน · ช่องว่าง/ข้อมูลไม่ถูกต้องไม่ถือเป็นศูนย์หรือปกติ · การประเมินนี้ไม่ใช่สถานะการส่งอีเมล Grafana</p>
     </>}
   </section>;
 }
