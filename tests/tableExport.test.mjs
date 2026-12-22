@@ -54,33 +54,50 @@ test("download names include fiscal year and Bangkok local date", () => {
   assert.equal(tableExportFilename(2570, "pdf", date), "budget_records_2570_2026-12-22.pdf");
 });
 
-test("local card month changes the actual total and month column without changing the annual plan", async () => {
+test("local endpoint displays October through November and keeps annual plan", async () => {
   const { scopeTableRowsByMonth, resolveTableMonth } = await import("../src/lib/tableExport.ts");
   const november = scopeTableRowsByMonth([medicine], "2026-11");
-  assert.equal(november[0].total, 8573923.76);
+  assert.equal(november[0].total, 18297638.36);
   assert.equal(november[0].plan, medicine.plan);
-  assert.deepEqual([...november[0].values], [["2026-11", 8573923.76]]);
+  assert.deepEqual([...november[0].values], [...medicine.values]);
+  const out = buildTableExportMatrix(november, months, 2570);
+  assert.deepEqual(out.headers.slice(3), ["แผนปี 2570", "รวม", "ต.ค. 69", "พ.ย. 69"]);
+  assert.deepEqual(out.rows[0].slice(3), [169243264.81, 18297638.36, 9723714.60, 8573923.76]);
+  const october = scopeTableRowsByMonth([medicine], "2026-10");
+  assert.equal(october[0].total, 9723714.60);
   assert.equal(medicine.total, 18297638.36);
-  const out = buildTableExportMatrix(november, months.slice(1), 2570);
-  assert.deepEqual(out.headers.slice(3), ["แผนปี 2570", "รวม", "พ.ย. 69"]);
-  assert.deepEqual(out.rows[0].slice(3), [169243264.81, 8573923.76, 8573923.76]);
   assert.equal(resolveTableMonth("2026-11", months), "2026-11");
   assert.equal(resolveTableMonth("2026-11", months.slice(0, 1)), "all");
   assert.equal(resolveTableMonth("all", months), "all");
 });
 
-test("month filter excludes missing rows, retains explicit zero, and restores all original rows", async () => {
+test("cumulative month filter retains previous-only rows and zero, excludes later-only rows", async () => {
   const { scopeTableRowsByMonth } = await import("../src/lib/tableExport.ts");
-  const rows = [medicine, {...medicine, รหัสบัญชี: "zero", values: new Map([["2026-11", 0]]), total: 0}, {...medicine, รหัสบัญชี: "missing", values: new Map([["2026-10", 123]]), total: 123}];
+  const rows = [
+    medicine,
+    {...medicine, รหัสบัญชี: "zero", values: new Map([["2026-11", 0]]), total: 0},
+    {...medicine, รหัสบัญชี: "prior", values: new Map([["2026-10", 123]]), total: 123},
+    {...medicine, รหัสบัญชี: "later", values: new Map([["2026-12", 456]]), total: 456},
+  ];
   const scoped = scopeTableRowsByMonth(rows, "2026-11");
-  assert.deepEqual(scoped.map(r => r.รหัสบัญชี), [medicine.รหัสบัญชี, "zero"]);
+  assert.deepEqual(scoped.map(r => r.รหัสบัญชี), [medicine.รหัสบัญชี, "zero", "prior"]);
   assert.equal(scoped[1].total, 0);
+  assert.equal(scoped[2].total, 123);
   assert.equal(scopeTableRowsByMonth(rows, "all"), rows);
-  assert.equal(scopeTableRowsByMonth(rows, "2027-09").length, 0);
+  assert.equal(scopeTableRowsByMonth(rows, "2025-09").length, 0);
 });
 
-test("monthly export filenames identify the selected month", () => {
+test("cumulative period crosses January but never includes previous fiscal year or later months", async () => {
+  const { scopeTableRowsByMonth } = await import("../src/lib/tableExport.ts");
+  const r = {...medicine, values: new Map([["2026-09", 1], ["2026-10", 2], ["2026-12", 3], ["2027-01", 4], ["2027-02", 5]])};
+  const result = scopeTableRowsByMonth([r], "2027-01")[0];
+  assert.deepEqual([...result.values], [["2026-10", 2], ["2026-12", 3], ["2027-01", 4]]);
+  assert.equal(result.total, 9);
+  assert.equal(scopeTableRowsByMonth([r], "invalid").length, 0);
+});
+
+test("cumulative export filenames identify the ending month", () => {
   const date = new Date("2026-12-21T22:00:00Z");
-  assert.equal(tableExportFilename(2570, "pdf", date, "2026-11"), "budget_records_2570_2026-11_2026-12-22.pdf");
+  assert.equal(tableExportFilename(2570, "pdf", date, "2026-11"), "budget_records_2570_through_2026-11_2026-12-22.pdf");
   assert.equal(tableExportFilename(2570, "csv", date, "all"), "budget_records_2570_2026-12-22.csv");
 });
