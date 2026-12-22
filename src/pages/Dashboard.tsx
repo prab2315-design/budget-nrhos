@@ -146,7 +146,7 @@ function TableSearch({
 
   return (
     <div
-      className="relative z-20 w-full min-w-0 sm:w-80"
+      className="relative z-20 w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-44 lg:min-w-0"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
           setOpen(false);
@@ -154,7 +154,7 @@ function TableSearch({
         }
       }}
     >
-      <div className="glass-input flex min-h-10 items-center gap-2 px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/30">
+      <div className="glass-input flex h-10 min-w-0 items-center gap-1.5 px-2.5 focus-within:ring-2 focus-within:ring-primary/30">
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={inputRef}
@@ -166,7 +166,7 @@ function TableSearch({
           aria-controls="table-search-options"
           aria-activedescendant={open && activeIndex >= 0 && activeIndex < options.length ? "table-search-option-" + activeIndex : undefined}
           autoComplete="off"
-          placeholder="ค้นหาหรือเลือกรายการ..."
+          placeholder="ค้นหารายการ..."
           value={value}
           onFocus={() => setOpen(true)}
           onClick={() => setOpen(true)}
@@ -240,7 +240,7 @@ function TableSearch({
         </button>
       </div>
       {open && (
-        <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl lg:min-w-64">
           <div className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
             เลือกหมวดหรือรายการบัญชี ({options.length} ตัวเลือก)
           </div>
@@ -1421,27 +1421,27 @@ export default function Dashboard() {
         </>}
         {/* ── Data Table ─────────────────── */}
         <div className="glass-card p-5">
-          <div className="mb-4 flex flex-col gap-3 xl:flex-row xl:items-start xl:justify-between">
+          <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-center lg:gap-2.5" data-records-toolbar>
             <div className="shrink-0">
-              <h2 className="text-lg font-bold tracking-tight text-foreground">
+              <h2 className="whitespace-nowrap text-base font-bold tracking-tight text-foreground xl:text-lg">
                 บันทึกรายการ ({pivotView.length} รายการ)
               </h2>
               {activeTableMonth !== "all" && (
-                <p className="mt-1 text-xs text-muted-foreground">ยอดสะสมจากต้นปีงบประมาณถึงเดือนที่เลือก</p>
+                <p className="mt-1 text-xs text-muted-foreground">ยอดสะสมตั้งแต่ต้นปีงบประมาณ</p>
               )}
             </div>
-            <div className="flex min-w-0 flex-wrap items-center gap-3">
-              <label className="glass-input flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-sm sm:w-auto">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 lg:flex-nowrap" data-records-controls>
+              <label className="glass-input flex h-10 w-full min-w-0 items-center gap-1.5 px-2.5 text-sm sm:w-[230px] sm:shrink-0">
                 <CalendarDays className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                <span className="shrink-0 text-xs font-medium text-muted-foreground">สะสมถึงเดือน</span>
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">สะสมถึง</span>
                 <select
                   aria-label="เลือกเดือนในบันทึกรายการ"
-                  title="สะสมจากต้นปีงบประมาณถึงเดือนที่เลือก เฉพาะตารางนี้"
+                  title="สะสมจากต้นปีงบประมาณถึงเดือนที่เลือก เฉพาะตารางนี้ (ทุกเดือนจะแสดงตามตัวกรอง Dashboard)"
                   value={activeTableMonth}
                   onChange={e => { setTableMonth(e.target.value); setTablePage(0); }}
-                  className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-w-32"
+                  className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
                 >
-                  <option value="all">ทุกเดือน (ตามตัวกรอง)</option>
+                  <option value="all">ทุกเดือน</option>
                   {availablePivotMonths.map(m => {
                     const [year, month] = m.key.split("-").map(Number);
                     return <option key={m.key} value={m.key}>{getThaiMonth(month)} {toBuddhistYear(year)}</option>;
@@ -1450,39 +1450,43 @@ export default function Dashboard() {
               </label>
               {/* Table search: free text and selectable options from the displayed data. */}
               <TableSearch value={tableSearch} onChange={setTableSearch} rows={pivotView} />
-              {/* Export buttons */}
+              {/* Keep export actions together; never isolate a single button on desktop. */}
+              <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 md:w-auto lg:flex-nowrap" role="group" aria-label="ส่งออกบันทึกรายการ">
               <button
                 type="button"
                 onClick={exportDocumentPDF}
                 disabled={exporting || !data?.trplan.length}
+                aria-busy={exporting}
                 title="รายงานทางการทั้งปี ไม่ขึ้นกับผลการค้นหาตาราง"
-                className="flex items-center gap-1.5 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/25 disabled:opacity-40"
+                className="flex h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-blue-500/15 px-2.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/25 disabled:opacity-40"
               >
                 <FileText
                   className={`size-3.5 ${exporting ? "animate-pulse" : ""}`}
                 />
-                {exporting ? "กำลังสร้างเอกสาร..." : "เอกสาร PDF"}
+                เอกสาร PDF
               </button>
               <button
                 type="button"
                 onClick={exportPDF}
                 disabled={exportingTablePdf || !pivotView.length}
+                aria-busy={exportingTablePdf}
                 title="ดาวน์โหลดตารางตามผลการค้นหาครบทุกหน้า (PDF)"
-                className="flex items-center gap-1.5 rounded-lg bg-orange-500/15 px-3 py-1.5 text-xs font-medium text-orange-600 transition-colors hover:bg-orange-500/25 disabled:opacity-40"
+                className="flex h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-orange-500/15 px-2.5 text-xs font-medium text-orange-600 transition-colors hover:bg-orange-500/25 disabled:opacity-40"
               >
                 <FileDown className={cn("size-3.5", exportingTablePdf && "animate-pulse")} />
-                {exportingTablePdf ? "กำลังสร้าง PDF..." : "ดาวน์โหลด PDF"}
+                ดาวน์โหลด PDF
               </button>
               <button
                 type="button"
                 onClick={exportCSV}
                 disabled={!pivotView.length}
                 title="ดาวน์โหลดตารางตามผลการค้นหาครบทุกหน้า (CSV)"
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
+                className="flex h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
               >
                 <FileDown className="size-3.5" />
                 ดาวน์โหลด CSV
               </button>
+              </div>
             </div>
           </div>
 
