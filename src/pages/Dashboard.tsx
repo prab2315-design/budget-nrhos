@@ -33,6 +33,7 @@ import { SummaryCards } from "@/components/SummaryCards";
 import { FinancialRiskPanel, PeriodFinancialRiskPanel } from "@/components/FinancialRiskPanel";
 import { DetailedFinancialRisk, AnnualForecastPanel } from "@/components/DetailedFinancialRisk";
 import { CumulativeRiskPanel } from "@/components/CumulativeRiskPanel";
+import { FinancialAnomalyPanel } from "@/components/FinancialAnomalyPanel";
 import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
@@ -1439,6 +1440,8 @@ export default function Dashboard() {
         />
         <CumulativeRiskPanel key={"cumulative-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
         <AnnualForecastPanel key={"forecast-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
+
+        <FinancialAnomalyPanel key={"anomaly-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} />
 
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}
         {filteredData.length > 0 && <>
