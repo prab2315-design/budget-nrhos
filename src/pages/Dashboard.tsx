@@ -736,34 +736,38 @@ export default function Dashboard() {
 
   /* ─── pivot table (rows: หมวด×รหัสบัญชี, columns: เดือน) ── */
 
-  const availablePivotMonths = useMemo(() => {
-    const seen = new Set<string>();
-    const months: { key: string; label: string }[] = [];
-    for (const r of filteredData) {
-      const { month, year } = parseMonthYear(r.เดือน);
-      if (!month) continue;
-      const key = monthYearKey(year, month);
-      if (!seen.has(key)) {
-        seen.add(key);
-        months.push({
-          key,
-          label: `${getThaiMonthShort(month)} ${String(toBuddhistYear(year)).slice(-2)}`,
-        });
-      }
-    }
-    return months.sort((a, b) => a.key.localeCompare(b.key));
-  }, [filteredData]);
+  const availablePivotMonths = useMemo(() => fiscalMonths(fiscalYear).map(({ month, year }) => ({
+    key: monthYearKey(year - 543, month),
+    label: `${getThaiMonthShort(month)} ${String(year).slice(-2)}`,
+  })), [fiscalYear]);
 
   const activeTableMonth = resolveTableMonth(tableMonth, availablePivotMonths);
-  const pivotMonths = useMemo(
-    () => activeTableMonth === "all"
-      ? availablePivotMonths
-      : availablePivotMonths.filter(m => m.key === activeTableMonth),
-    [availablePivotMonths, activeTableMonth],
-  );
+  // A chosen cumulative endpoint takes precedence over Dashboard date filters
+  // in this card only. Account/category/type filters still apply.
+  // "All months" retains the original Dashboard-filtered behavior.
+  const tableInputRows = useMemo(() => {
+    if (activeTableMonth === "all") return filteredData;
+    let rows = (data?.trplan ?? []).filter(r => {
+      const p = parseMonthYear(r.เดือน);
+      return !!p.month && !!p.year && isInDateRange(r, 10, fiscalYear - 544, 9, fiscalYear - 543);
+    });
+    for (const col of FILTER_COLS) {
+      if (col.key === "เดือน") continue;
+      const selected = filters[col.key];
+      if (selected.length) rows = rows.filter(r => selected.includes(String(r[col.key] ?? "").trim()));
+    }
+    return rows;
+  }, [activeTableMonth, filteredData, data, fiscalYear, filters]);
 
-  // A changed Dashboard filter may remove the locally selected month.
-  // Restore all available months instead of retaining an invalid selection.
+  const pivotMonths = useMemo(() => {
+    if (activeTableMonth !== "all") return availablePivotMonths.filter(m => m.key <= activeTableMonth);
+    const seen = new Set(filteredData.map(r => {
+      const { month, year } = parseMonthYear(r.เดือน);
+      return monthYearKey(year, month);
+    }));
+    return availablePivotMonths.filter(m => seen.has(m.key));
+  }, [availablePivotMonths, activeTableMonth, filteredData]);
+
   useEffect(() => {
     if (data && activeTableMonth !== tableMonth) setTableMonth(activeTableMonth);
   }, [data, tableMonth, activeTableMonth]);
@@ -783,7 +787,7 @@ export default function Dashboard() {
       planByKey.set(k, (planByKey.get(k) ?? 0) + g.แผนรายรับ + g.แผนรายจ่าย);
     }
 
-    for (const r of filteredData) {
+    for (const r of tableInputRows) {
       const cat = String(r.หมวด ?? "").trim();
       const code = String(r.รหัสบัญชี ?? "").trim();
       const item = String(r.รายการบัญชี ?? "").trim();
@@ -830,7 +834,7 @@ export default function Dashboard() {
       if (na !== nb) return na - nb;
       return (catOrder.get(a.หมวด) ?? 0) - (catOrder.get(b.หมวด) ?? 0);
     });
-  }, [filteredData, data]);
+  }, [tableInputRows, data]);
 
   const scopedPivotRows = useMemo(() => scopeTableRowsByMonth(pivotRows, activeTableMonth), [pivotRows, activeTableMonth]);
 
@@ -1422,18 +1426,22 @@ export default function Dashboard() {
               <h2 className="text-lg font-bold tracking-tight text-foreground">
                 บันทึกรายการ ({pivotView.length} รายการ)
               </h2>
+              {activeTableMonth !== "all" && (
+                <p className="mt-1 text-xs text-muted-foreground">ยอดสะสมจากต้นปีงบประมาณถึงเดือนที่เลือก</p>
+              )}
             </div>
             <div className="flex min-w-0 flex-wrap items-center gap-3">
               <label className="glass-input flex min-h-10 w-full min-w-0 items-center gap-2 px-3 py-1.5 text-sm sm:w-auto">
                 <CalendarDays className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                <span className="shrink-0 text-xs font-medium text-muted-foreground">เดือนในตาราง</span>
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">สะสมถึงเดือน</span>
                 <select
                   aria-label="เลือกเดือนในบันทึกรายการ"
+                  title="สะสมจากต้นปีงบประมาณถึงเดือนที่เลือก เฉพาะตารางนี้"
                   value={activeTableMonth}
                   onChange={e => { setTableMonth(e.target.value); setTablePage(0); }}
                   className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40 sm:min-w-32"
                 >
-                  <option value="all">ทุกเดือน</option>
+                  <option value="all">ทุกเดือน (ตามตัวกรอง)</option>
                   {availablePivotMonths.map(m => {
                     const [year, month] = m.key.split("-").map(Number);
                     return <option key={m.key} value={m.key}>{getThaiMonth(month)} {toBuddhistYear(year)}</option>;
