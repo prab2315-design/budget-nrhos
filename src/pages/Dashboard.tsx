@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import { Link, useLocation } from "react-router";
 import {
   RefreshCw,
   FileDown,
@@ -9,6 +10,18 @@ import {
   FileText,
   CalendarDays,
   Printer,
+  LayoutDashboard,
+  ChartNoAxesCombined,
+  ShieldCheck,
+  ListTree,
+  CalendarRange,
+  TrendingUp,
+  Activity,
+  Grid3X3,
+  TableProperties,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Menu,
 } from "lucide-react";
 import jsPDF from "jspdf";
 import autoTable, { type CellHookData } from "jspdf-autotable";
@@ -17,6 +30,7 @@ import { fetchAllData, AVAILABLE_FISCAL_YEARS, type SheetData, type TRPlanRow } 
 import { calculatePeriodRisk } from "@/data/financialRisk";
 import { normalizeRiskKey } from "@/data/detailedRisk";
 import { ensureThaiFont } from "@/lib/pdfFont";
+import { buildTableCsv, createTablePdf, resolveTableMonth, scopeTableRowsByMonth, tableExportFilename } from "@/lib/tableExport";
 import {
   getThaiMonth,
   getThaiMonthShort,
@@ -39,13 +53,8 @@ import { BarChartVertical } from "@/components/BarChartVertical";
 import { PlanActualComparison } from "@/components/PlanActualComparison";
 import { RevenueBreakdown, type RevenueBreakdownRow } from "@/components/RevenueBreakdown";
 import { ExpenseBreakdown, type ExpenseBreakdownRow } from "@/components/ExpenseBreakdown";
-import { MophEmblem } from "@/components/MophEmblem";
 import { downloadMonthlyReport, fiscalMonths, hasMonthlyActuals } from "@/lib/monthlyReport";
 import { toast } from "sonner";
-
-// Logo URL for PDF export header
-const LOGO_URL =
-  "https://drive.google.com/uc?export=view&id=1OiPZmllonp6nEyLamaes972FCi23Qbxz";
 
 /* ─── helpers ──────────────────────────────────────────────── */
 
@@ -149,7 +158,7 @@ function TableSearch({
 
   return (
     <div
-      className="relative z-20 w-full min-w-0 sm:w-80"
+      className="relative z-20 w-full min-w-0 sm:w-auto sm:flex-1 sm:min-w-44 @min-[740px]:min-w-0"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget)) {
           setOpen(false);
@@ -157,7 +166,7 @@ function TableSearch({
         }
       }}
     >
-      <div className="glass-input flex min-h-10 items-center gap-2 px-3 py-1.5 focus-within:ring-2 focus-within:ring-primary/30">
+      <div className="glass-input flex h-10 min-w-0 items-center gap-1.5 px-2.5 focus-within:ring-2 focus-within:ring-primary/30">
         <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         <input
           ref={inputRef}
@@ -169,7 +178,7 @@ function TableSearch({
           aria-controls="table-search-options"
           aria-activedescendant={open && activeIndex >= 0 && activeIndex < options.length ? "table-search-option-" + activeIndex : undefined}
           autoComplete="off"
-          placeholder="ค้นหาหรือเลือกรายการ..."
+          placeholder="ค้นหารายการ..."
           value={value}
           onFocus={() => setOpen(true)}
           onClick={() => setOpen(true)}
@@ -243,7 +252,7 @@ function TableSearch({
         </button>
       </div>
       {open && (
-        <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+        <div className="absolute left-0 right-0 top-full z-30 mt-1 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl lg:min-w-64">
           <div className="border-b border-slate-100 px-3 py-2 text-xs text-slate-600">
             เลือกหมวดหรือรายการบัญชี ({options.length} ตัวเลือก)
           </div>
@@ -279,7 +288,36 @@ function TableSearch({
 
 /* ─── component ────────────────────────────────────────────── */
 
+const NAV_GROUPS = [
+  { label: "ข้อมูลการเงิน", items: [
+    { id: "overview", label: "ภาพรวม", icon: LayoutDashboard, filtered: true },
+    { id: "breakdown", label: "รายรับ–รายจ่าย", icon: ChartNoAxesCombined, filtered: true },
+    { id: "records", label: "บันทึกรายการ", icon: TableProperties, filtered: true },
+  ] },
+  { label: "วิเคราะห์ความเสี่ยง", items: [
+    { id: "risk", label: "เฝ้าระวังความเสี่ยง", icon: ShieldCheck, filtered: true },
+    { id: "accounts", label: "ความเสี่ยงรายหมวด/บัญชี", icon: ListTree, filtered: true },
+    { id: "cumulative", label: "ความเสี่ยงสะสม", icon: CalendarRange, filtered: false },
+    { id: "forecast", label: "ประมาณการสิ้นปี", icon: TrendingUp, filtered: false },
+    { id: "anomaly", label: "ตรวจจับความผิดปกติ", icon: Activity, filtered: false },
+    { id: "heatmap", label: "แผนที่ความเสี่ยง", icon: Grid3X3, filtered: false },
+  ] },
+  { label: "เอกสาร", items: [
+    { id: "reports", label: "รายงานและ PDF", icon: Printer, filtered: false },
+  ] },
+] as const;
+const NAV_ITEMS = NAV_GROUPS.flatMap(group => [...group.items]);
+
 export default function Dashboard() {
+  const location = useLocation();
+  const activeView = NAV_ITEMS.find(item => item.id === location.hash.slice(1)) ?? NAV_ITEMS[0];
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "auto" });
+    setMobileMenuOpen(false);
+  }, [activeView.id]);
+
   const [fiscalYear, setFiscalYear] = useState<number>(AVAILABLE_FISCAL_YEARS[0] ?? 2569);
   const ranges = useMemo(() => quarterRanges(fiscalYear), [fiscalYear]);
   const [data, setData] = useState<SheetData | null>(null);
@@ -288,6 +326,7 @@ export default function Dashboard() {
   const [syncing, setSyncing] = useState(false);
   const requestSequence = useRef(0);
   const [exporting, setExporting] = useState(false);
+  const [exportingTablePdf, setExportingTablePdf] = useState(false);
   const [reportMonth, setReportMonth] = useState(9);
   const [printingReport, setPrintingReport] = useState(false);
 
@@ -305,6 +344,7 @@ export default function Dashboard() {
 
   // Table search & pagination
   const [tableSearch, setTableSearch] = useState("");
+  const [tableMonth, setTableMonth] = useState("all");
   const [tablePage, setTablePage] = useState(0);
   const PAGE_SIZE = 20;
 
@@ -340,6 +380,7 @@ export default function Dashboard() {
     setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
     setTablePage(0);
     setTableSearch("");
+    setTableMonth("all");
     setLoading(true);
     setReportMonth(9);
   };
@@ -363,6 +404,7 @@ export default function Dashboard() {
     setFilters({ เดือน: [], รหัสบัญชี: [], หมวด: [], รายการบัญชี: [], ประเภท: [] });
     setSelectedQuarter(null);
     setTableSearch("");
+    setTableMonth("all");
   };
 
   const printMonthlyReport = async () => {
@@ -735,23 +777,41 @@ export default function Dashboard() {
 
   /* ─── pivot table (rows: หมวด×รหัสบัญชี, columns: เดือน) ── */
 
-  const pivotMonths = useMemo(() => {
-    const seen = new Set<string>();
-    const months: { key: string; label: string }[] = [];
-    for (const r of filteredData) {
-      const { month, year } = parseMonthYear(r.เดือน);
-      if (!month) continue;
-      const key = monthYearKey(year, month);
-      if (!seen.has(key)) {
-        seen.add(key);
-        months.push({
-          key,
-          label: `${getThaiMonthShort(month)} ${String(toBuddhistYear(year)).slice(-2)}`,
-        });
-      }
+  const availablePivotMonths = useMemo(() => fiscalMonths(fiscalYear).map(({ month, year }) => ({
+    key: monthYearKey(year - 543, month),
+    label: `${getThaiMonthShort(month)} ${String(year).slice(-2)}`,
+  })), [fiscalYear]);
+
+  const activeTableMonth = resolveTableMonth(tableMonth, availablePivotMonths);
+  // A chosen cumulative endpoint takes precedence over Dashboard date filters
+  // in this card only. Account/category/type filters still apply.
+  // "All months" retains the original Dashboard-filtered behavior.
+  const tableInputRows = useMemo(() => {
+    if (activeTableMonth === "all") return filteredData;
+    let rows = (data?.trplan ?? []).filter(r => {
+      const p = parseMonthYear(r.เดือน);
+      return !!p.month && !!p.year && isInDateRange(r, 10, fiscalYear - 544, 9, fiscalYear - 543);
+    });
+    for (const col of FILTER_COLS) {
+      if (col.key === "เดือน") continue;
+      const selected = filters[col.key];
+      if (selected.length) rows = rows.filter(r => selected.includes(String(r[col.key] ?? "").trim()));
     }
-    return months.sort((a, b) => a.key.localeCompare(b.key));
-  }, [filteredData]);
+    return rows;
+  }, [activeTableMonth, filteredData, data, fiscalYear, filters]);
+
+  const pivotMonths = useMemo(() => {
+    if (activeTableMonth !== "all") return availablePivotMonths.filter(m => m.key <= activeTableMonth);
+    const seen = new Set(filteredData.map(r => {
+      const { month, year } = parseMonthYear(r.เดือน);
+      return monthYearKey(year, month);
+    }));
+    return availablePivotMonths.filter(m => seen.has(m.key));
+  }, [availablePivotMonths, activeTableMonth, filteredData]);
+
+  useEffect(() => {
+    if (data && activeTableMonth !== tableMonth) setTableMonth(activeTableMonth);
+  }, [data, tableMonth, activeTableMonth]);
 
   const pivotRows = useMemo<PivotRow[]>(() => {
     const rowMap = new Map<string, PivotRow>();
@@ -768,7 +828,7 @@ export default function Dashboard() {
       planByKey.set(k, (planByKey.get(k) ?? 0) + g.แผนรายรับ + g.แผนรายจ่าย);
     }
 
-    for (const r of filteredData) {
+    for (const r of tableInputRows) {
       const cat = String(r.หมวด ?? "").trim();
       const code = String(r.รหัสบัญชี ?? "").trim();
       const item = String(r.รายการบัญชี ?? "").trim();
@@ -815,17 +875,19 @@ export default function Dashboard() {
       if (na !== nb) return na - nb;
       return (catOrder.get(a.หมวด) ?? 0) - (catOrder.get(b.หมวด) ?? 0);
     });
-  }, [filteredData, data]);
+  }, [tableInputRows, data]);
+
+  const scopedPivotRows = useMemo(() => scopeTableRowsByMonth(pivotRows, activeTableMonth), [pivotRows, activeTableMonth]);
 
   const pivotView = useMemo(() => {
     const q = normalizeTableSearch(tableSearch);
-    if (!q) return pivotRows;
-    return pivotRows.filter((r) =>
+    if (!q) return scopedPivotRows;
+    return scopedPivotRows.filter((r) =>
       [r.หมวด, r.รหัสบัญชี, r.รายการบัญชี, [r.รหัสบัญชี, r.รายการบัญชี].filter(Boolean).join(" ")].some((v) =>
         normalizeTableSearch(v).includes(q),
       ),
     );
-  }, [pivotRows, tableSearch]);
+  }, [scopedPivotRows, tableSearch]);
 
   const tableTotalPages = Math.max(1, Math.ceil(pivotView.length / PAGE_SIZE));
   const safePage = Math.min(tablePage, tableTotalPages - 1);
@@ -849,117 +911,41 @@ export default function Dashboard() {
   // Reset to first page when data or search changes
   useEffect(() => {
     setTablePage(0);
-  }, [tableSearch, filteredData]);
+  }, [tableSearch, filteredData, activeTableMonth]);
 
   /* ─── exports ───────────────────────────────────── */
 
   const exportCSV = useCallback(() => {
-    if (!filteredData.length) return;
-    const headers = [
-      "เดือน",
-      "รหัสบัญชี",
-      "หมวด",
-      "รายการบัญชี",
-      "ยอดจริง",
-      "ประเภท",
-    ];
-    const rows = filteredData.map((r) => [
-      r.เดือน,
-      r.รหัสบัญชี,
-      r.หมวด,
-      r.รายการบัญชี,
-      String(r.ยอดจริง),
-      r.ประเภท,
-    ]);
-    const csv = [headers, ...rows]
-      .map((row) =>
-        row.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(","),
-      )
-      .join("\n");
-    const bom = "\uFEFF";
-    const blob = new Blob([bom + csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `budget_data_${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }, [filteredData]);
-
-  const exportPDF = useCallback(() => {
-    if (!filteredData.length) return;
-    const doc = new jsPDF({ orientation: "landscape", unit: "mm", format: "a4" });
-
-    // Logo
+    if (!pivotView.length) return;
     try {
-      doc.addImage(LOGO_URL, "PNG", 12, 10, 18, 18);
+      const csv = buildTableCsv(pivotView, pivotMonths, fiscalYear);
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = tableExportFilename(fiscalYear, "csv", new Date(), activeTableMonth);
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      toast.success(`ส่งออก CSV จำนวน ${pivotView.length} รายการแล้ว`);
     } catch {
-      // ignore if logo fails to load
+      toast.error("ไม่สามารถส่งออก CSV ได้ กรุณาลองใหม่");
     }
+  }, [pivotView, pivotMonths, fiscalYear, activeTableMonth]);
 
-    // Title
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(14);
-    doc.text(`แผนรายรับ รายจ่าย เงินบำรุงโรงพยาบาลนางรอง ปีงบประมาณ ${fiscalYear}`, 34, 17);
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "normal");
-    doc.text(
-      `วันที่พิมพ์: ${new Date().toLocaleDateString("th-TH")} | จำนวนรายการ: ${filteredData.length}`,
-      34,
-      24,
-    );
-
-    const head = [
-      ["เดือน", "รหัสบัญชี", "หมวด", "รายการบัญชี", "ยอดจริง", "ประเภท"],
-    ];
-    const body = filteredData.map((r) => [
-      r.เดือน,
-      r.รหัสบัญชี,
-      r.หมวด,
-      r.รายการบัญชี,
-      r.ยอดจริง.toLocaleString("th-TH", { minimumFractionDigits: 2 }),
-      r.ประเภท,
-    ]);
-
-    autoTable(doc, {
-      startY: 30,
-      head,
-      body,
-      styles: {
-        fontSize: 7,
-        cellPadding: 1.5,
-        overflow: "linebreak",
-        font: "helvetica",
-      },
-      headStyles: {
-        fillColor: [59, 130, 246],
-        textColor: 255,
-        fontStyle: "bold",
-        fontSize: 7,
-      },
-      alternateRowStyles: { fillColor: [240, 245, 255] },
-      columnStyles: {
-        0: { cellWidth: 44 },
-        1: { cellWidth: 30 },
-        2: { cellWidth: 44 },
-        3: { cellWidth: 85, halign: "left" },
-        4: { cellWidth: 44, halign: "right" },
-        5: { cellWidth: 24 },
-      },
-      margin: { left: 12, right: 12 },
-      didDrawPage: (data) => {
-        doc.setFontSize(7);
-        doc.setFont("helvetica", "normal");
-        doc.text(
-          `หน้า ${doc.getCurrentPageInfo().pageNumber}`,
-          doc.internal.pageSize.getWidth() - 20,
-          doc.internal.pageSize.getHeight() - 8,
-        );
-      },
-    });
-
-    doc.save(`budget_data_${new Date().toISOString().slice(0, 10)}.pdf`);
-  }, [filteredData, fiscalYear]);
+  const exportPDF = useCallback(async () => {
+    if (!pivotView.length) return;
+    setExportingTablePdf(true);
+    try {
+      const doc = await createTablePdf(pivotView, pivotMonths, fiscalYear);
+      doc.save(tableExportFilename(fiscalYear, "pdf", new Date(), activeTableMonth));
+      toast.success(`ส่งออก PDF จำนวน ${pivotView.length} รายการแล้ว`);
+    } catch (error) {
+      toast.error("ไม่สามารถสร้าง PDF ได้", { description: error instanceof Error ? error.message : "กรุณาลองใหม่" });
+    } finally {
+      setExportingTablePdf(false);
+    }
+  }, [pivotView, pivotMonths, fiscalYear, activeTableMonth]);
 
   /* ─── full-document PDF export (รายงานเบิกจ่ายเงินแผน/รายจ่าย สปส.4_ร) ─── */
 
@@ -1270,91 +1256,88 @@ export default function Dashboard() {
 
   /* ─── render ────────────────────────────────────── */
 
-  if (loading) {
-    return (
-      <div className="flex min-h-screen items-center justify-center">
-        <div className="flex flex-col items-center gap-4">
-          <RefreshCw className="size-8 animate-spin text-primary" />
-          <p className="text-sm text-muted-foreground">กำลังโหลดข้อมูล...</p>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <main className="min-h-screen px-4 py-6 sm:px-6 lg:px-8">
-      <div className="mx-auto max-w-[1440px] space-y-6">
-        {/* ── Hero header ────────────────── */}
-        <header className="relative overflow-hidden rounded-2xl border border-black/[0.08] bg-white/75 shadow-[0_4px_24px_rgba(15,23,42,0.06)] backdrop-blur-xl">
-          {/* Soft color washes */}
-          <div aria-hidden className="pointer-events-none absolute inset-0">
-            <div className="absolute -left-24 -top-24 size-72 rounded-full bg-emerald-300/25 blur-3xl" />
-            <div className="absolute -right-24 -top-20 size-72 rounded-full bg-amber-300/25 blur-3xl" />
+    <div className="min-h-screen bg-[#f4f7f8] lg:flex" data-dashboard-shell>
+      <aside data-dashboard-sidebar className={cn(
+        "z-40 flex shrink-0 flex-col bg-[#123c38] text-[#eaf6f3] lg:sticky lg:top-0 lg:h-dvh",
+        sidebarCollapsed ? "lg:w-[68px]" : "lg:w-[224px]",
+      )}>
+        <div className="flex items-center gap-3 border-b border-white/10 px-4 py-4 lg:min-h-[84px]">
+          <img src="/logo.svg" alt="" className="size-9 shrink-0 rounded-full" />
+          <div className={cn("min-w-0 flex-1", sidebarCollapsed && "lg:hidden")}>
+            <p className="text-base font-bold leading-tight">Budget NRHOS</p>
+            <p className="mt-1 text-[11px] text-emerald-100/75">โรงพยาบาลนางรอง</p>
           </div>
+          <button type="button" onClick={() => setSidebarCollapsed(v => !v)}
+            aria-label={sidebarCollapsed ? "ขยายเมนูด้านซ้าย" : "ย่อเมนูด้านซ้าย"}
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? "ขยายเมนู" : "ย่อเมนู"}
+            className={cn("hidden size-8 shrink-0 items-center justify-center rounded-lg text-emerald-100 hover:bg-white/10 focus-visible:outline-2 focus-visible:outline-white lg:flex", sidebarCollapsed && "lg:absolute lg:top-[66px] lg:left-[18px] lg:bg-[#123c38] lg:ring-1 lg:ring-white/15")}>
+            {sidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+          </button>
+          <button type="button" onClick={() => setMobileMenuOpen(v => !v)}
+            aria-label={mobileMenuOpen ? "ปิดเมนูหลัก" : "เปิดเมนูหลัก"} aria-expanded={mobileMenuOpen} aria-controls="dashboard-navigation"
+            className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-white/20 hover:bg-white/10 lg:hidden">
+            {mobileMenuOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          </button>
+        </div>
 
-          <div className="relative flex flex-col gap-5 p-6 sm:p-7 lg:flex-row lg:items-center lg:justify-between">
-            <div className="min-w-0">
-              <h1 className="text-xl font-bold leading-snug tracking-tight text-foreground sm:text-2xl">
-                แผนรายรับ–รายจ่าย เงินบำรุงโรงพยาบาลนางรอง ปีงบประมาณ {fiscalYear}
-              </h1>
+        <nav id="dashboard-navigation" aria-label="เมนูหลัก" className={cn(
+          "min-h-0 flex-1 space-y-4 overflow-y-auto px-3 py-4 lg:block",
+          mobileMenuOpen ? "block" : "hidden",
+          sidebarCollapsed && "lg:space-y-3 lg:px-2 lg:pt-7",
+        )}>
+          {NAV_GROUPS.map(group => (
+            <div key={group.label} className="space-y-1">
+              <p className={cn("px-2 pb-1 text-[11px] font-medium text-emerald-100/70", sidebarCollapsed && "lg:sr-only")}>{group.label}</p>
+              {group.items.map(({ id, label, icon: Icon }) => (
+                <Link key={id} to={{ hash: "#" + id }} aria-current={activeView.id === id ? "page" : undefined} title={label} aria-label={label}
+                  onClick={() => setMobileMenuOpen(false)}
+                  className={cn("flex min-h-10 items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-white",
+                    activeView.id === id ? "bg-[#d1fae5] font-semibold text-[#123c38] shadow-sm" : "text-emerald-50/85 hover:bg-white/10 hover:text-white",
+                    sidebarCollapsed && "lg:justify-center lg:px-0",
+                  )}>
+                  <Icon className="size-[18px] shrink-0" aria-hidden="true" />
+                  <span className={cn("min-w-0 leading-snug", sidebarCollapsed && "lg:sr-only")}>{label}</span>
+                </Link>
+              ))}
             </div>
-            <div className="flex items-center gap-3">
-              {/* LIVE indicator + last-updated time */}
-              <div className="flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-3 py-1">
-                <span className="relative flex size-2">
-                  <span className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500 opacity-60" />
-                  <span className="relative inline-flex size-2 rounded-full bg-emerald-500" />
-                </span>
-                <span className="text-xs font-medium text-emerald-600">LIVE</span>
-              </div>
-              {data?.lastUpdated && (
-                <div
-                  className="hidden items-center gap-1.5 rounded-full border border-black/10 bg-black/5 px-3 py-1 sm:flex"
-                  title="เวลาที่ดึงข้อมูลล่าสุดจาก Google Sheet"
-                >
-                  <Clock className="size-3 text-slate-500" />
-                  <span className="text-xs text-slate-600">
-                    อัพเดทล่าสุด {data.lastUpdated.toLocaleTimeString("th-TH", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                      second: "2-digit",
-                    })}
-                  </span>
-                </div>
-              )}
-              {/* Sync button */}
-              <button
-                type="button"
-                onClick={fetchData}
-                disabled={syncing}
-                className={cn(
-                  "flex items-center gap-2 rounded-xl border border-black/10 bg-black/5 px-4 py-2 text-sm font-medium text-foreground backdrop-blur-sm transition-all",
-                  "hover:bg-black/10 hover:shadow-md",
-                  "disabled:opacity-50",
-                )}
-              >
-                <RefreshCw
-                  className={cn("size-4", syncing && "animate-spin")}
-                />
-                ซิงก์ใหม่
+          ))}
+        </nav>
+        <div className={cn("hidden border-t border-white/10 px-5 py-4 text-xs text-emerald-100/80 lg:block", sidebarCollapsed && "lg:px-2 lg:text-center")}>
+          <span className={cn(sidebarCollapsed && "lg:sr-only")}>ปีงบประมาณ </span>{fiscalYear}
+        </div>
+      </aside>
+
+      <main className="min-w-0 flex-1" data-dashboard-content>
+        <div className="@container mx-auto max-w-[1760px] space-y-5 px-3 py-5 sm:px-5 xl:px-7">
+          <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white px-4 py-4 shadow-sm sm:px-5">
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-slate-500">แผนรายรับ–รายจ่าย เงินบำรุงโรงพยาบาลนางรอง</p>
+              <h1 className="mt-1 text-xl font-bold leading-snug tracking-tight text-[#163d39] sm:text-2xl" data-view-title>{activeView.label}</h1>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="glass-input flex min-h-10 items-center gap-2 px-3 text-sm">
+                <CalendarDays className="size-4 shrink-0 text-emerald-700" aria-hidden="true" />
+                <span className="text-xs text-slate-600">ปีงบประมาณ</span>
+                <select value={fiscalYear} onChange={(e) => changeFiscalYear(Number(e.target.value))} className="min-w-0 bg-transparent font-semibold outline-none focus-visible:ring-2 focus-visible:ring-primary/40" aria-label="ปีงบประมาณ">
+                  {AVAILABLE_FISCAL_YEARS.map(year => <option key={year} value={year}>{year}</option>)}
+                </select>
+              </label>
+              {data && <div className="flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-emerald-700" title="เชื่อมต่อข้อมูล Google Sheets">
+                <span className="size-2 rounded-full bg-emerald-500" /> LIVE
+              </div>}
+              {data?.lastUpdated && <div className="flex items-center gap-1 text-xs text-slate-500" title="เวลาที่ดึงข้อมูลล่าสุดจาก Google Sheet">
+                <Clock className="size-3.5 shrink-0" /> {data.lastUpdated.toLocaleTimeString("th-TH", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+              </div>}
+              <button type="button" onClick={fetchData} disabled={syncing} className="flex min-h-10 shrink-0 items-center gap-2 rounded-lg bg-[#146c5b] px-3 text-sm font-semibold text-white hover:bg-[#105646] disabled:opacity-50">
+                <RefreshCw className={cn("size-4", syncing && "animate-spin")} /> ซิงก์ใหม่
               </button>
             </div>
-          </div>
-        </header>
-
-        {/* Fiscal-year selector controls the entire dashboard and data source. */}
-        <section className="glass-card flex flex-col gap-3 border-l-4 border-l-emerald-500 p-5 sm:flex-row sm:items-center sm:justify-between" aria-label="เลือกปีงบประมาณ">
-          <div className="flex items-center gap-3">
-            <span className="flex size-11 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-700"><CalendarDays className="size-5" /></span>
-            <div><h2 className="font-bold text-foreground">เลือกปีงบประมาณ</h2><p className="text-xs text-muted-foreground">เปลี่ยนแหล่งข้อมูลรายรับ–รายจ่ายตามปีที่เลือก</p></div>
-          </div>
-          <select value={fiscalYear} onChange={(e) => changeFiscalYear(Number(e.target.value))} className="glass-input min-h-11 min-w-48 rounded-xl px-4 text-base font-semibold" aria-label="ปีงบประมาณ">
-            {AVAILABLE_FISCAL_YEARS.map((year) => <option key={year} value={year}>พ.ศ. {year}</option>)}
-          </select>
-        </section>
+          </header>
 
         {/* Dashboard filters above the report and results, independent from annual-risk evaluation. */}
-        {data && (
+        {data && !loading && activeView.filtered && (
           <section className="glass-card relative z-20 space-y-4 p-5" aria-labelledby="dashboard-filter-heading">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
@@ -1363,7 +1346,7 @@ export default function Dashboard() {
               </div>
               <button type="button" onClick={resetDashboardFilters} className="rounded-lg border border-black/10 px-3 py-1.5 text-sm font-medium text-foreground hover:bg-black/5">ล้างตัวกรองทั้งหมด</button>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-6">
+            <div className="grid min-w-0 gap-3 @min-[400px]:grid-cols-2 @min-[640px]:grid-cols-3 @min-[1000px]:grid-cols-6">
               <div>
                 <label htmlFor="dashboard-month" className="mb-1 block text-xs font-semibold text-muted-foreground">รายเดือน (Dashboard)</label>
                 <select id="dashboard-month" className="glass-input min-h-9 w-full rounded-lg px-2.5 py-1.5 text-sm font-semibold" value={filters.เดือน.length > 1 ? "__multiple" : filters.เดือน[0] ?? ""}
@@ -1392,33 +1375,13 @@ export default function Dashboard() {
           </section>
         )}
 
-        {/* Monthly report uses the unfiltered fiscal-year data, independently of Dashboard filters. */}
-        <section className="glass-card flex flex-col gap-4 border-l-4 border-l-blue-500 p-5 lg:flex-row lg:items-center lg:justify-between" aria-label="พิมพ์รายงานประจำเดือน">
-          <div className="flex items-center gap-3">
-            <span className="flex size-11 items-center justify-center rounded-xl bg-blue-500/15 text-blue-700"><Printer className="size-5" /></span>
-            <div>
-              <h2 className="font-bold text-foreground">พิมพ์รายงานประจำเดือน</h2>
-              <p className="text-xs text-muted-foreground">รายงานเปรียบเทียบแผน/ผลรายรับ–รายจ่ายเงินบำรุง ตามแบบรายงานตัวอย่าง · ปีงบประมาณ {fiscalYear} · ไม่ขึ้นกับตัวกรอง Dashboard</p>
-            </div>
-          </div>
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-            <label htmlFor="report-month" className="text-sm font-medium">เดือนสำหรับ PDF</label>
-            <select id="report-month" value={reportMonth} onChange={(e) => setReportMonth(Number(e.target.value))} className="glass-input min-h-11 min-w-48 rounded-xl px-4 text-sm font-semibold">
-              {fiscalMonths(fiscalYear).map(({ month, label }) => <option key={`${fiscalYear}-${month}`} value={month}>{label}</option>)}
-            </select>
-            <button type="button" onClick={printMonthlyReport} disabled={!data || printingReport || !hasMonthlyActuals(data, fiscalYear, reportMonth)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
-              <Printer className={cn("size-4", printingReport && "animate-pulse")} />{printingReport ? "กำลังสร้างรายงาน..." : "พิมพ์ / ดาวน์โหลด PDF"}
-            </button>
-          </div>
-          {data && !hasMonthlyActuals(data, fiscalYear, reportMonth) && <p className="text-xs text-amber-700">เดือนที่เลือกยังไม่มียอดจริงใน Google Sheets จึงยังพิมพ์รายงานไม่ได้</p>}
-        </section>
-
         {loadError && <div role="alert" className="rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-800">{loadError} <button type="button" onClick={fetchData} className="ml-2 font-bold underline">ลองอีกครั้ง</button></div>}
 
-        {!data && !loadError && <div className="glass-card p-6 text-center text-muted-foreground">กำลังโหลดข้อมูลปีงบประมาณ {fiscalYear}...</div>}
+        {(loading || (!data && !loadError)) && <div role="status" className="glass-card flex items-center justify-center gap-3 p-10 text-muted-foreground"><RefreshCw className="size-5 animate-spin text-emerald-700" /> กำลังโหลดข้อมูลปีงบประมาณ {fiscalYear}...</div>}
 
-        {data && <>
+        {data && !loading && <>
 
+        {activeView.id === "overview" && <>
         {/* ── Summary Cards ──────────────── */}
         <SummaryCards
           planIncome={planIncome}
@@ -1430,26 +1393,13 @@ export default function Dashboard() {
           hasActualRows={filteredData.length > 0}
         />
 
-        {(filters.เดือน.length > 0 || !!selectedQuarter) && (
-          <PeriodFinancialRiskPanel {...periodRisk} periodLabel={periodLabel} />
-        )}
+        {(filters.เดือน.length > 0 || !!selectedQuarter) && <PeriodFinancialRiskPanel {...periodRisk} periodLabel={periodLabel} />}
         <FinancialRiskPanel fiscalYear={fiscalYear} risk={data.financialRisk} />
-        <DetailedFinancialRisk key={"details-" + fiscalYear} fiscalYear={fiscalYear} periodLabel={periodLabel}
-          actualRows={filteredData}
-          planRows={data.group.filter(g => (["หมวด", "รหัสบัญชี", "รายการบัญชี"] as const).every(k => !filters[k].length || filters[k].some(v => normalizeRiskKey(v) === normalizeRiskKey(g[k]))))}
-          expenseIncluded={!filters.ประเภท.length || filters.ประเภท.includes("รายจ่าย")}
-        />
-        <CumulativeRiskPanel key={"cumulative-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
-        <AnnualForecastPanel key={"forecast-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
-
-        <FinancialAnomalyPanel key={"anomaly-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} />
-
-        <FinancialHeatmapPanel key={"heatmap-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />
 
         {/* ── Comparison charts row (สะสม + รายเดือน) ── */}
         {filteredData.length > 0 && <>
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-5">
-          <div className="xl:col-span-2">
+        <div className="grid min-w-0 grid-cols-1 gap-5 @min-[1020px]:grid-cols-5">
+          <div className="min-w-0 @min-[1020px]:col-span-2">
             <PlanActualComparison
               planIncome={planIncome}
               planExpense={planExpense}
@@ -1458,7 +1408,7 @@ export default function Dashboard() {
               periodLabel={periodLabel}
             />
           </div>
-          <div className="xl:col-span-3">
+          <div className="min-w-0 @min-[1020px]:col-span-3">
             <BarChartVertical
               data={barChartData}
               title="แผน/ผล รายรับจริง – แผน/ผล รายจ่ายจริง จำแนกตามเดือน"
@@ -1467,58 +1417,137 @@ export default function Dashboard() {
           </div>
         </div>
 
-        {/* ── Revenue + Expense breakdowns side by side ── */}
-        <div className="grid grid-cols-1 gap-6 xl:grid-cols-2">
+        </>}
+        </>}
+
+        {activeView.id === "breakdown" && (filteredData.length > 0 ? <>
+        {/* ── Revenue + Expense breakdowns ── */}
+        <div className="grid min-w-0 grid-cols-1 gap-5 @min-[1240px]:grid-cols-2">
           <RevenueBreakdown rows={revenueRows} label={periodLabel} fiscalYear={fiscalYear} />
           <ExpenseBreakdown rows={expenseRows} label={periodLabel} fiscalYear={fiscalYear} />
         </div>
 
+        </> : <div className="glass-card p-8 text-center text-sm text-muted-foreground">ไม่พบข้อมูลที่ตรงกับตัวกรอง</div>)}
+
+        {activeView.id === "risk" && <>
+        {(filters.เดือน.length > 0 || !!selectedQuarter) && (
+          <PeriodFinancialRiskPanel {...periodRisk} periodLabel={periodLabel} />
+        )}
+        <FinancialRiskPanel fiscalYear={fiscalYear} risk={data.financialRisk} />
         </>}
-        {/* ── Data Table ─────────────────── */}
-        <div className="glass-card p-5">
-          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        {activeView.id === "accounts" && <DetailedFinancialRisk key={"details-" + fiscalYear} fiscalYear={fiscalYear} periodLabel={periodLabel}
+          actualRows={filteredData}
+          planRows={data.group.filter(g => (["หมวด", "รหัสบัญชี", "รายการบัญชี"] as const).every(k => !filters[k].length || filters[k].some(v => normalizeRiskKey(v) === normalizeRiskKey(g[k]))))}
+          expenseIncluded={!filters.ประเภท.length || filters.ประเภท.includes("รายจ่าย")}
+        />}
+        {activeView.id === "cumulative" && <CumulativeRiskPanel key={"cumulative-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />}
+        {activeView.id === "forecast" && <AnnualForecastPanel key={"forecast-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />}
+
+        {activeView.id === "anomaly" && <FinancialAnomalyPanel key={"anomaly-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} />}
+
+        {activeView.id === "heatmap" && <FinancialHeatmapPanel key={"heatmap-" + fiscalYear} fiscalYear={fiscalYear} actualRows={data.trplan} planRows={data.group} />}
+
+        {activeView.id === "reports" && <>
+        {/* Monthly report uses the unfiltered fiscal-year data, independently of Dashboard filters. */}
+        <section className="glass-card flex flex-col gap-4 border-l-4 border-l-blue-500 p-5 @min-[1050px]:flex-row @min-[1050px]:items-center @min-[1050px]:justify-between" aria-label="พิมพ์รายงานประจำเดือน">
+          <div className="flex items-center gap-3">
+            <span className="flex size-11 items-center justify-center rounded-xl bg-blue-500/15 text-blue-700"><Printer className="size-5" /></span>
             <div>
-              <h2 className="text-lg font-bold tracking-tight text-foreground">
+              <h2 className="font-bold text-foreground">พิมพ์รายงานประจำเดือน</h2>
+              <p className="text-xs text-muted-foreground">รายงานเปรียบเทียบแผน/ผลรายรับ–รายจ่ายเงินบำรุง ตามแบบรายงานตัวอย่าง · ปีงบประมาณ {fiscalYear} · ไม่ขึ้นกับตัวกรอง Dashboard</p>
+            </div>
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
+            <label htmlFor="report-month" className="text-sm font-medium">เดือนสำหรับ PDF</label>
+            <select id="report-month" value={reportMonth} onChange={(e) => setReportMonth(Number(e.target.value))} className="glass-input min-h-11 min-w-48 rounded-xl px-4 text-sm font-semibold">
+              {fiscalMonths(fiscalYear).map(({ month, label }) => <option key={`${fiscalYear}-${month}`} value={month}>{label}</option>)}
+            </select>
+            <button type="button" onClick={printMonthlyReport} disabled={!data || printingReport || !hasMonthlyActuals(data, fiscalYear, reportMonth)} className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50">
+              <Printer className={cn("size-4", printingReport && "animate-pulse")} />{printingReport ? "กำลังสร้างรายงาน..." : "พิมพ์ / ดาวน์โหลด PDF"}
+            </button>
+          </div>
+          {data && !hasMonthlyActuals(data, fiscalYear, reportMonth) && <p className="text-xs text-amber-700">เดือนที่เลือกยังไม่มียอดจริงใน Google Sheets จึงยังพิมพ์รายงานไม่ได้</p>}
+        </section>
+
+        <section className="glass-card flex flex-wrap items-center justify-between gap-4 p-5">
+          <div className="min-w-0"><h2 className="font-bold">รายงานเบิกจ่ายเงินแผน/รายจ่าย</h2><p className="mt-1 text-xs text-muted-foreground">รายงานทางการทั้งปี · ไม่ขึ้นกับตัวกรอง Dashboard</p></div>
+          <button type="button" onClick={exportDocumentPDF} disabled={exporting || !data.trplan.length} aria-busy={exporting} className="flex min-h-10 items-center gap-2 rounded-xl bg-blue-600 px-4 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-40"><FileText className={cn("size-4", exporting && "animate-pulse")} /> เอกสาร PDF</button>
+        </section>
+        </>}
+
+        {activeView.id === "records" && <>
+        {/* ── Data Table ─────────────────── */}
+        <div className="glass-card min-w-0 p-3 sm:p-5">
+          <div className="mb-4 flex flex-col gap-3 @min-[1000px]:flex-row @min-[1000px]:items-center @min-[1000px]:gap-2.5" data-records-toolbar>
+            <div className="shrink-0">
+              <h2 className="whitespace-nowrap text-base font-bold tracking-tight text-foreground">
                 บันทึกรายการ ({pivotView.length} รายการ)
               </h2>
+              {activeTableMonth !== "all" && (
+                <p className="mt-1 text-xs text-muted-foreground">ยอดสะสมตั้งแต่ต้นปีงบประมาณ</p>
+              )}
             </div>
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2 @min-[740px]:flex-nowrap" data-records-controls>
+              <label className="glass-input flex h-10 w-full min-w-0 items-center gap-1.5 px-2.5 text-sm sm:w-[230px] sm:shrink-0">
+                <CalendarDays className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <span className="shrink-0 text-xs font-medium text-muted-foreground">สะสมถึง</span>
+                <select
+                  aria-label="เลือกเดือนในบันทึกรายการ"
+                  title="สะสมจากต้นปีงบประมาณถึงเดือนที่เลือก เฉพาะตารางนี้ (ทุกเดือนจะแสดงตามตัวกรอง Dashboard)"
+                  value={activeTableMonth}
+                  onChange={e => { setTableMonth(e.target.value); setTablePage(0); }}
+                  className="min-w-0 flex-1 bg-transparent text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                >
+                  <option value="all">ทุกเดือน</option>
+                  {availablePivotMonths.map(m => {
+                    const [year, month] = m.key.split("-").map(Number);
+                    return <option key={m.key} value={m.key}>{getThaiMonth(month)} {toBuddhistYear(year)}</option>;
+                  })}
+                </select>
+              </label>
               {/* Table search: free text and selectable options from the displayed data. */}
               <TableSearch value={tableSearch} onChange={setTableSearch} rows={pivotView} />
-              {/* Export buttons */}
+              {/* Keep export actions together; never isolate a single button on desktop. */}
+              <div className="flex w-full shrink-0 flex-wrap items-center gap-1.5 @min-[740px]:w-auto @min-[740px]:flex-nowrap" role="group" aria-label="ส่งออกบันทึกรายการ">
               <button
                 type="button"
                 onClick={exportDocumentPDF}
-                disabled={exporting || !filteredData.length}
-                className="flex items-center gap-1.5 rounded-lg bg-blue-500/15 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/25 disabled:opacity-40"
+                disabled={exporting || !data?.trplan.length}
+                aria-busy={exporting}
+                title="รายงานทางการทั้งปี ไม่ขึ้นกับผลการค้นหาตาราง"
+                className="flex h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-blue-500/15 px-2.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-500/25 disabled:opacity-40"
               >
                 <FileText
                   className={`size-3.5 ${exporting ? "animate-pulse" : ""}`}
                 />
-                {exporting ? "กำลังสร้างเอกสาร..." : "เอกสาร PDF"}
+                เอกสาร PDF
               </button>
               <button
                 type="button"
                 onClick={exportPDF}
-                disabled={!filteredData.length}
-                className="flex items-center gap-1.5 rounded-lg bg-orange-500/15 px-3 py-1.5 text-xs font-medium text-orange-600 transition-colors hover:bg-orange-500/25 disabled:opacity-40"
+                disabled={exportingTablePdf || !pivotView.length}
+                aria-busy={exportingTablePdf}
+                title="ดาวน์โหลดตารางตามผลการค้นหาครบทุกหน้า (PDF)"
+                className="flex h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-orange-500/15 px-2.5 text-xs font-medium text-orange-600 transition-colors hover:bg-orange-500/25 disabled:opacity-40"
               >
-                <FileDown className="size-3.5" />
-                PDF
+                <FileDown className={cn("size-3.5", exportingTablePdf && "animate-pulse")} />
+                ดาวน์โหลด PDF
               </button>
               <button
                 type="button"
                 onClick={exportCSV}
-                disabled={!filteredData.length}
-                className="flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
+                disabled={!pivotView.length}
+                title="ดาวน์โหลดตารางตามผลการค้นหาครบทุกหน้า (CSV)"
+                className="flex h-10 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg bg-emerald-500/15 px-2.5 text-xs font-medium text-emerald-600 transition-colors hover:bg-emerald-500/25 disabled:opacity-40"
               >
                 <FileDown className="size-3.5" />
-                CSV
+                ดาวน์โหลด CSV
               </button>
+              </div>
             </div>
           </div>
 
-          <div className="overflow-x-auto rounded-xl border border-black/10">
+          <div className="max-w-full overflow-x-auto rounded-xl border border-black/10">
             <table
               className="w-full table-fixed text-left text-sm"
               style={{ minWidth: 900 + pivotMonths.length * 92 }}
@@ -1732,18 +1761,21 @@ export default function Dashboard() {
           )}
         </div>
 
+        </>}
+
         {/* ── Footer ─────────────────────── */}
         <footer className="pb-4">
           <div className="mb-3 h-px bg-gradient-to-r from-transparent via-black/10 to-transparent" />
           <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground/70">
-            <MophEmblem className="size-5 shrink-0" />
+            <img src="/logo.svg" alt="" className="size-5 shrink-0" />
             <span>
               อัปเดตครั้งสุดท้าย {data?.lastUpdated?.toLocaleString("th-TH") ?? "—"} · แผนรายรับ–รายจ่าย เงินบำรุงโรงพยาบาลนางรอง ปีงบประมาณ {fiscalYear}
             </span>
           </div>
         </footer>
         </>}
-      </div>
-    </main>
+        </div>
+      </main>
+    </div>
   );
 }
